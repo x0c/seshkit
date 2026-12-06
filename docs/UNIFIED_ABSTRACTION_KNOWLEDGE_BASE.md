@@ -20,7 +20,7 @@
 
 ## §1 Business background and core concepts
 
-SessKit unifies six heterogeneous agent-runtime histories behind one stable
+SeshKit unifies six heterogeneous agent-runtime histories behind one stable
 abstraction so scripts and downstream consumers read sessions, conversations,
 and activity events without learning each native format. The abstraction has
 four layers: session identity and metadata (`SessionInfo`), plain conversation
@@ -48,7 +48,7 @@ This KB owns the unification design: how one abstraction covers all runtimes,
 metadata, and outcomes. Native per-runtime reading lives in the runtime parsing
 KB; list, search, and export command behavior lives in the listing and CLI KB.
 
-Language-agnostic consumers have two supported paths: shell out to the `sesskit`
+Language-agnostic consumers have two supported paths: shell out to the `seshkit`
 CLI and parse the envelope, or reimplement parsers against the JSON Schemas
 with the Python package as the reference implementation.
 
@@ -87,7 +87,7 @@ for those fields is described below.
 
 ### Target design
 
-SessKit owns interpretation of native runtime history: native session identity,
+SeshKit owns interpretation of native runtime history: native session identity,
 metadata, ordered conversation and activity, and generic evidence about outcomes,
 errors, tool results, and structured interaction requests. It reports what the
 persisted history supports and preserves uncertainty; it does not decide what a
@@ -99,7 +99,7 @@ and notification policy and delivery. A normalized interaction request records
 what history shows; it is not an API for submitting an answer. A history outcome
 is not a host job phase and must not itself trigger a notification.
 
-Process observation is distinct from hosted ownership. SessKit may expose generic
+Process observation is distinct from hosted ownership. SeshKit may expose generic
 process evidence—such as an observed process identifier, native session selector,
 or open native-history location—when available, with its source and uncertainty.
 That evidence can support runtime liveness and native session association; it
@@ -116,34 +116,34 @@ implementation may also be injected through declared interfaces. Extensions
 must not alter native parsing, manufacture evidence, mutate history, or add host
 fields to the stable v1 payload. A host that only consumes native history needs
 no extension. Question submission, transport, presentation, and notifications
-remain outside SessKit rather than becoming extension callbacks into core code.
+remain outside SeshKit rather than becoming extension callbacks into core code.
 
 ### Current implementation (S2b: host coupling removed from `src`/`schemas`)
 
 `grep -rni corral src schemas` returns nothing. Host env keys, claim
 layouts, isolation conventions, the cache override, and the legacy wire id
-no longer exist in SessKit core defaults; each is supplied per scan by the
+no longer exist in SeshKit core defaults; each is supplied per scan by the
 host extension. The table below records what each item became.
 
 | Former item | Status | Boundary |
 |---|---|---|
 | Runtime-native ids, command-line selectors (`--session`, `--resume`), process ids, open-history paths, and the generic `live` / `pid` observations | Generic — kept | Native session/process evidence; never proves host ownership. |
-| `XDG_CACHE_HOME`, `SESSKIT_CACHE_DIR`, `SESSKIT_INCLUDE_EPHEMERAL`, `SESSKIT_SESSION_ID`, `SESSKIT_RUNTIME`, `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and OpenCode's `OPENCODE_DATA_DIR` | Generic configuration — kept | Library, platform, or runtime settings. `process_environ` always reads these; nothing else without declaration. |
-| `.sesskit-ignore` marker, `SESSKIT_INCLUDE_EPHEMERAL`, and the generic missing-`cwd` listing option | Generic listing policy — kept | Caller-controlled SessKit behavior. |
-| `hosted.py` (host env keys, `corral-`/`pickup-` prefixes, `CORRAL_CACHE_DIR` fallback) | Deleted | Host keys/prefixes/overrides live in the host's extension (`env_keys`, `is_isolation_dir`, own cache chain). `sesskit.cache.cache_dir()` is the neutral default. |
-| `pi_claims.py` (`corral-session-identity` layout, protocol/TTL validation) | Deleted | Claim reading/validation is host-owned; SessKit accepts neutral claim dicts via `pi_claims_provider` only. No importer remains on either side. |
-| Host session-id matching in OpenCode, Cursor, Pi, and Kimi | Behind extension | `host_session_ident` tries generic `SESSKIT_SESSION_ID` first, then the host callback. Kimi comparison: marker/ephemeral lines keep legacy defaults, so its listing behavior is unchanged; only key interpretation moved. |
+| `XDG_CACHE_HOME`, `SESHKIT_CACHE_DIR`, `SESHKIT_INCLUDE_EPHEMERAL`, `SESHKIT_SESSION_ID`, `SESHKIT_RUNTIME`, `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and OpenCode's `OPENCODE_DATA_DIR` | Generic configuration — kept | Library, platform, or runtime settings. `process_environ` always reads these; nothing else without declaration. |
+| `.seshkit-ignore` marker, `SESHKIT_INCLUDE_EPHEMERAL`, and the generic missing-`cwd` listing option | Generic listing policy — kept | Caller-controlled SeshKit behavior. |
+| `hosted.py` (host env keys, `corral-`/`pickup-` prefixes, `CORRAL_CACHE_DIR` fallback) | Deleted | Host keys/prefixes/overrides live in the host's extension (`env_keys`, `is_isolation_dir`, own cache chain). `seshkit.cache.cache_dir()` is the neutral default. |
+| `pi_claims.py` (`corral-session-identity` layout, protocol/TTL validation) | Deleted | Claim reading/validation is host-owned; SeshKit accepts neutral claim dicts via `pi_claims_provider` only. No importer remains on either side. |
+| Host session-id matching in OpenCode, Cursor, Pi, and Kimi | Behind extension | `host_session_ident` tries generic `SESHKIT_SESSION_ID` first, then the host callback. Kimi comparison: marker/ephemeral lines keep legacy defaults, so its listing behavior is unchanged; only key interpretation moved. |
 | Pi isolation-directory recognition and quota | Behind extension | `host.is_isolation_dir`; without it every directory shares one quota. `hosted_session_dir` moved to the host. |
-| Pi live-map location | Behind extension | Neutral `SESSKIT_CACHE_DIR`/XDG default; host passes `pi_live_map_dir` (plus instance key union for env reads). |
+| Pi live-map location | Behind extension | Neutral `SESHKIT_CACHE_DIR`/XDG default; host passes `pi_live_map_dir` (plus instance key union for env reads). |
 | `oc-manager-` workspace exception | Behind extension | `host.ephemeral_prefixes`; legacy omission default retained for older direct callers (including Kimi's unchanged lines). |
 | Cache default and `set_cache()` process-global mutation | Split | Neutral default + per-scan `host.cache` in core; `set_cache` deprecated compatibility only. |
 | Title-generation marker filter | Behind extension | `host.title_prompt_marker` (`None` = never filters); legacy omission default retained for older direct callers. |
 | Handoff-wrapper peeling before excerpt clipping | Behind extension | Core clipping truncates only; hosts transform via `excerpt_preprocess` before records are built. |
-| `corral.share/v1` in `transcript.LEGACY_SCHEMA_IDS` and schema descriptions | Behind extension | Neutral default accepts only `sesskit.transcript/v1` (`accepted_schema_ids()`); hosts pass `legacy_schema_ids`. Descriptions neutralized in both schema copies. |
+| `corral.share/v1` in `transcript.LEGACY_SCHEMA_IDS` and schema descriptions | Behind extension | Neutral default accepts only `seshkit.transcript/v1` (`accepted_schema_ids()`); hosts pass `legacy_schema_ids`. Descriptions neutralized in both schema copies. |
 | Product-name wording in models/schemas/comments | Neutralized | `completion_id` and schema descriptions say consumer/host. Remaining CONTRACT consumer-obligation sentences name the consuming product deliberately and stay until a contract-wide pass. |
 
 The optional extension is now a unified per-scan API
-(`parsers.common.HostExtension`, re-exported from `sesskit`): the Codex
+(`parsers.common.HostExtension`, re-exported from `seshkit`): the Codex
 provider pattern extends to Pi claims, host session-id interpretation,
 declared process-environment keys, isolation directories, the title marker,
 excerpt transforms, ephemeral prefixes, per-scan caches, and legacy schema
@@ -177,7 +177,7 @@ Current scanners return `SessionInfo` records with the same required fields:
 add `completion_id` (legacy stable terminal-round identity) and `thread_source`.
 `superseded_by` holds the native session id this session was continued into
 (Claude `continued-in` forward pointer; set only when the target history file
-exists on disk, else absent). SessKit listings keep superseded sessions with
+exists on disk, else absent). SeshKit listings keep superseded sessions with
 the flag set; hiding or merging them onto the latest card is host policy.
 This is the current compatibility shape, not a decision that process ownership
 belongs in the target native session model. Time display prefers native event
@@ -355,7 +355,7 @@ their group structure with per-item options, multi-select, and free-text
 capability preserved instead of flattened. Asynchronous answers attach to the
 original request so late arrivals do not orphan.
 
-SessKit's responsibility ends at parsing the native request and any evidenced
+SeshKit's responsibility ends at parsing the native request and any evidenced
 resolution. The host owns submission, authorization prompts, transport, and
 rendering; these actions are not provided by `load_activity()`.
 
@@ -363,36 +363,36 @@ rendering; these actions are not provided by `load_activity()`.
 
 | Directory (relative to project root) | Contents | Key classes / file count |
 |------|------|--------|
-| `src/sesskit/models.py` | Unified dataclasses, typed dicts, outcome and error types | `SessionInfo`, `ConversationMessage`, `Evidence`, `AgentError`, `ToolResultOutcome`, `SessionOutcome`, `ActivityEvent`, `ActivitySnapshot`, `InteractionRequest`, `make_session_info()`, `session_key()`, `effective_session_time()` |
-| `src/sesskit/registry.py` | Runtime registry, session-dict adapter, parallel fan-out | `RuntimeParser`, `ParserRegistry`, `ConversationLoadError`, `load_session_conversation()`, `default_registry()` |
-| `src/sesskit/transcript.py` | Cross-runtime v1 event projection | `load_events()`, `count_events()`, `SCHEMA_ID`, `EVENT_TYPES` |
-| `src/sesskit/activity.py` | Additive typed activity pilots plus v1 projection | `load_activity()`, `to_v1_dicts()` |
-| `src/sesskit/parsers/common.py` | Shared kind table and timestamp helpers | `classify_tool()`, `parse_timestamp()` |
-| `src/sesskit/titles.py` | Status tags, excerpt clipping, title normalization | `STATUS_DONE`, `STATUS_PENDING`, `STATUS_ABORTED`, `STATUS_NONE`, excerpt limit, current wrapper-specific helpers |
-| `src/sesskit/__init__.py` | Public package surface | Re-exports of models, registry adapter, transcript, and activity entry points |
+| `src/seshkit/models.py` | Unified dataclasses, typed dicts, outcome and error types | `SessionInfo`, `ConversationMessage`, `Evidence`, `AgentError`, `ToolResultOutcome`, `SessionOutcome`, `ActivityEvent`, `ActivitySnapshot`, `InteractionRequest`, `make_session_info()`, `session_key()`, `effective_session_time()` |
+| `src/seshkit/registry.py` | Runtime registry, session-dict adapter, parallel fan-out | `RuntimeParser`, `ParserRegistry`, `ConversationLoadError`, `load_session_conversation()`, `default_registry()` |
+| `src/seshkit/transcript.py` | Cross-runtime v1 event projection | `load_events()`, `count_events()`, `SCHEMA_ID`, `EVENT_TYPES` |
+| `src/seshkit/activity.py` | Additive typed activity pilots plus v1 projection | `load_activity()`, `to_v1_dicts()` |
+| `src/seshkit/parsers/common.py` | Shared kind table and timestamp helpers | `classify_tool()`, `parse_timestamp()` |
+| `src/seshkit/titles.py` | Status tags, excerpt clipping, title normalization | `STATUS_DONE`, `STATUS_PENDING`, `STATUS_ABORTED`, `STATUS_NONE`, excerpt limit, current wrapper-specific helpers |
+| `src/seshkit/__init__.py` | Public package surface | Re-exports of models, registry adapter, transcript, and activity entry points |
 | `schemas/` | Doc-facing JSON Schemas | `session.v1.json`, `conversation.v1.json`, `transcript.v1.json` |
-| `src/sesskit/schemas/` | Packaged JSON Schemas byte-identical to root copies | Same three files; update both locations in one change |
+| `src/seshkit/schemas/` | Packaged JSON Schemas byte-identical to root copies | Same three files; update both locations in one change |
 
 ## §3 This domain's code entry index
 
 | Scenario | Entry | Class/method/config | Notes |
 |---|---|---|---|
-| Load any session by dict | `src/sesskit/registry.py` | `load_session_conversation()` | Public session-dict entry for CLI and library; adapts to path-based loaders; database-backed runtime needs path plus id |
-| Register or resolve runtimes | `src/sesskit/registry.py` | `RuntimeParser`, `ParserRegistry`, `default_registry()` | Six runtimes registered with scan, load, and signature hooks; `scan_all()` isolates one runtime failure from the rest |
-| Branch on capabilities, not names | `src/sesskit/adapters/` | `RuntimeAdapter`, `Capabilities`, `get_adapter()`, `list_adapters()` | One adapter per runtime owns scan, conversation, activity, v1 events, reader, and signature dispatch; frozen flags (typed activity, incremental reading, structured questions, native tool-result status, turn markers, error-flag conversations) set only from observed native evidence; `sesskit describe` reports them |
-| Scan across runtimes | `src/sesskit/registry.py` | `ParserRegistry.scan_all()` | Thread-pool fan-out; per-runtime errors recorded without aborting the whole scan unless explicitly requested |
-| Model a session record | `src/sesskit/models.py` | `SessionInfo`, `make_session_info()`, `session_key()` | Required plus optional fields; key helpers derive display and lookup identity |
-| Model a plain turn | `src/sesskit/models.py` | `ConversationMessage` | Ordered role plus text; only `user` / `assistant` roles |
-| Claim an outcome | `src/sesskit/models.py` | `SessionOutcome`, `Evidence` | Status plus evidence plus optional error; known statuses require non-unknown evidence |
-| Claim a failure | `src/sesskit/models.py` | `AgentError` | Kind plus message plus evidence plus optional native code; never manufacture codes |
-| Claim a tool result | `src/sesskit/models.py` | `ToolResultOutcome` | Status plus evidence; missing evidence stays `unknown`, never implicit `ok` |
-| Project rich events | `src/sesskit/transcript.py` | `load_events()`, `count_events()` | v1 compatibility projection; file-order `seq`; unknown runtimes yield empty lists |
-| Load typed activity | `src/sesskit/activity.py` | `load_activity()`, `to_v1_dicts()` | Pilot runtimes only; others report `unsupported`; projection verified byte-equal to v1 |
-| Project plain conversation | `src/sesskit/conversation.py` | `conversation_from_activity()`, `project_session_conversation()` | Five runtimes project snapshots via adapters; Kimi stays legacy; error-only turns hidden by default, `include_errors` restores them |
-| Classify tool names | `src/sesskit/parsers/common.py` | `classify_tool()` | Shared name-to-kind table including question-tool names; v1 stores raw input while the typed layer normalizes structure |
-| Infer list status | `src/sesskit/titles.py` | Status constants plus tail-mapping helpers | History-tail inference shared by all parsers; titles never adopt error text |
-| Clip list excerpts | `src/sesskit/titles.py` | Excerpt limit plus handoff-digest helpers | Bounded previews with digest-before-clip ordering |
-| Publish the package API | `src/sesskit/__init__.py` | Re-exported symbols | `load_session_conversation`, `load_events`, `load_activity`, models, schema id, version |
+| Load any session by dict | `src/seshkit/registry.py` | `load_session_conversation()` | Public session-dict entry for CLI and library; adapts to path-based loaders; database-backed runtime needs path plus id |
+| Register or resolve runtimes | `src/seshkit/registry.py` | `RuntimeParser`, `ParserRegistry`, `default_registry()` | Six runtimes registered with scan, load, and signature hooks; `scan_all()` isolates one runtime failure from the rest |
+| Branch on capabilities, not names | `src/seshkit/adapters/` | `RuntimeAdapter`, `Capabilities`, `get_adapter()`, `list_adapters()` | One adapter per runtime owns scan, conversation, activity, v1 events, reader, and signature dispatch; frozen flags (typed activity, incremental reading, structured questions, native tool-result status, turn markers, error-flag conversations) set only from observed native evidence; `seshkit describe` reports them |
+| Scan across runtimes | `src/seshkit/registry.py` | `ParserRegistry.scan_all()` | Thread-pool fan-out; per-runtime errors recorded without aborting the whole scan unless explicitly requested |
+| Model a session record | `src/seshkit/models.py` | `SessionInfo`, `make_session_info()`, `session_key()` | Required plus optional fields; key helpers derive display and lookup identity |
+| Model a plain turn | `src/seshkit/models.py` | `ConversationMessage` | Ordered role plus text; only `user` / `assistant` roles |
+| Claim an outcome | `src/seshkit/models.py` | `SessionOutcome`, `Evidence` | Status plus evidence plus optional error; known statuses require non-unknown evidence |
+| Claim a failure | `src/seshkit/models.py` | `AgentError` | Kind plus message plus evidence plus optional native code; never manufacture codes |
+| Claim a tool result | `src/seshkit/models.py` | `ToolResultOutcome` | Status plus evidence; missing evidence stays `unknown`, never implicit `ok` |
+| Project rich events | `src/seshkit/transcript.py` | `load_events()`, `count_events()` | v1 compatibility projection; file-order `seq`; unknown runtimes yield empty lists |
+| Load typed activity | `src/seshkit/activity.py` | `load_activity()`, `to_v1_dicts()` | Pilot runtimes only; others report `unsupported`; projection verified byte-equal to v1 |
+| Project plain conversation | `src/seshkit/conversation.py` | `conversation_from_activity()`, `project_session_conversation()` | Five runtimes project snapshots via adapters; Kimi stays legacy; error-only turns hidden by default, `include_errors` restores them |
+| Classify tool names | `src/seshkit/parsers/common.py` | `classify_tool()` | Shared name-to-kind table including question-tool names; v1 stores raw input while the typed layer normalizes structure |
+| Infer list status | `src/seshkit/titles.py` | Status constants plus tail-mapping helpers | History-tail inference shared by all parsers; titles never adopt error text |
+| Clip list excerpts | `src/seshkit/titles.py` | Excerpt limit plus handoff-digest helpers | Bounded previews with digest-before-clip ordering |
+| Publish the package API | `src/seshkit/__init__.py` | Re-exported symbols | `load_session_conversation`, `load_events`, `load_activity`, models, schema id, version |
 
 ## §4 This domain's table and field entry index
 
@@ -404,17 +404,17 @@ fields that play the role tables would play in a service project.
 | Schema `session.v1` | `schemas/session.v1.json` plus packaged copy | List and search session object | Root and packaged copies must stay byte-identical; update both in one change |
 | Schema `conversation.v1` | `schemas/conversation.v1.json` plus packaged copy | Plain-text message in show and export | Same dual-copy rule; plain turns only, no rich events |
 | Schema `transcript.v1` | `schemas/transcript.v1.json` plus packaged copy | Rich event payload | Schema id field identifies the transcript version; one legacy identifier remains a compatibility concern |
-| `SessionInfo.source` | `src/sesskit/models.py` session record | Runtime id owning the history | Must be one of the six registered ids; unregistered ids raise on load |
-| `SessionInfo.id` / `short_id` | `src/sesskit/models.py` session record | Full lookup key plus display shortcut | Short id never replaces the full id for loading; prefix ambiguity resolves explicitly |
-| `SessionInfo.cwd` / `cwd_display` | `src/sesskit/models.py` session record | Project directory plus display form | Display shortens the home prefix; stored value keeps the full path for filtering |
-| `SessionInfo.mtime` / `event_time` / `file_mtime` | `src/sesskit/models.py` session record | Display time inputs | Display prefers native event time with file mtime fallback |
-| `SessionInfo.status_tag` | `src/sesskit/models.py` session record | History-tail outcome projection | Inferred from the tail window only; never widened by excerpt backfill reads |
-| `SessionInfo.completion_id` | `src/sesskit/models.py` session record | Legacy stable terminal-round identity | Consumers may use it for deduplication; SessKit does not own notification decisions or delivery |
-| `SessionInfo.first_user_msg` / `last_user_msg` / `last_agent_msg` | `src/sesskit/models.py` session record | Bounded list excerpts | At most 300 characters each; handoff digests extracted before clipping |
-| `SessionInfo.live` / `pid` | `src/sesskit/models.py` session record | Current scanner process-observation fields | Compatibility fields only; process evidence does not establish host-managed ownership or attention state |
-| `ActivitySnapshot.state` | `src/sesskit/models.py` activity result | `available` / `empty` / `unavailable` / `unsupported` | Empty means valid zero-event history; unavailable means unreadable; unsupported means unmigrated runtime |
-| `ActivitySnapshot.cursor` | `src/sesskit/models.py` activity result | Opaque resume position | Only a real native boundary may populate it; never infer from file timestamps |
-| Event `type` / `seq` / `ts` | `src/sesskit/transcript.py` v1 dicts | Rich event identity and order | `seq` counts from 1 in file order; `ts` may be absent when native time is missing |
+| `SessionInfo.source` | `src/seshkit/models.py` session record | Runtime id owning the history | Must be one of the six registered ids; unregistered ids raise on load |
+| `SessionInfo.id` / `short_id` | `src/seshkit/models.py` session record | Full lookup key plus display shortcut | Short id never replaces the full id for loading; prefix ambiguity resolves explicitly |
+| `SessionInfo.cwd` / `cwd_display` | `src/seshkit/models.py` session record | Project directory plus display form | Display shortens the home prefix; stored value keeps the full path for filtering |
+| `SessionInfo.mtime` / `event_time` / `file_mtime` | `src/seshkit/models.py` session record | Display time inputs | Display prefers native event time with file mtime fallback |
+| `SessionInfo.status_tag` | `src/seshkit/models.py` session record | History-tail outcome projection | Inferred from the tail window only; never widened by excerpt backfill reads |
+| `SessionInfo.completion_id` | `src/seshkit/models.py` session record | Legacy stable terminal-round identity | Consumers may use it for deduplication; SeshKit does not own notification decisions or delivery |
+| `SessionInfo.first_user_msg` / `last_user_msg` / `last_agent_msg` | `src/seshkit/models.py` session record | Bounded list excerpts | At most 300 characters each; handoff digests extracted before clipping |
+| `SessionInfo.live` / `pid` | `src/seshkit/models.py` session record | Current scanner process-observation fields | Compatibility fields only; process evidence does not establish host-managed ownership or attention state |
+| `ActivitySnapshot.state` | `src/seshkit/models.py` activity result | `available` / `empty` / `unavailable` / `unsupported` | Empty means valid zero-event history; unavailable means unreadable; unsupported means unmigrated runtime |
+| `ActivitySnapshot.cursor` | `src/seshkit/models.py` activity result | Opaque resume position | Only a real native boundary may populate it; never infer from file timestamps |
+| Event `type` / `seq` / `ts` | `src/seshkit/transcript.py` v1 dicts | Rich event identity and order | `seq` counts from 1 in file order; `ts` may be absent when native time is missing |
 
 ## §5 This domain's flow / component / job / MQ entry index
 
@@ -425,8 +425,8 @@ and projection flows that coordinate the abstraction layers.
 |---|---|---|---|
 | Version | List-level scan signature | `scan_signature()` per parser via `RuntimeParser.scan_signature()` | Cheap list-change detection shared by all runtimes |
 | Version | Conversation-level extra version | Cursor scanner cache key path | Preview freshness including streaming state; kept distinct from the list key |
-| Projection | v1 compatibility projection | `src/sesskit/transcript.py` `load_events()` | Default read path for all runtimes including unmigrated ones |
-| Projection | Typed-to-v1 projection | `src/sesskit/activity.py` `to_v1_dicts()` | Pilot-only verification bridge proving the typed snapshot preserves legacy behavior |
+| Projection | v1 compatibility projection | `src/seshkit/transcript.py` `load_events()` | Default read path for all runtimes including unmigrated ones |
+| Projection | Typed-to-v1 projection | `src/seshkit/activity.py` `to_v1_dicts()` | Pilot-only verification bridge proving the typed snapshot preserves legacy behavior |
 | Capability | Runtime support matrix | `load_activity()` pilot check plus `ActivitySnapshot.state` | Pilots return typed snapshots; every other runtime reports `unsupported` until migrated one at a time |
 | Evidence | Native versus inferred marking | `Evidence` origin on outcomes, errors, and tool results | Every normalized claim carries its origin; consumers can separate observed facts from interpretation |
 | Migration | Additive typed-model rollout | Contract migration order in `docs/CONTRACT.md` | Typed models first, parser adaptation second, compatibility projections third, new external schema last |
@@ -441,14 +441,14 @@ and projection flows that coordinate the abstraction layers.
 - 【Forbidden】Attach a structured error to a `done` outcome -> `SessionOutcome` construction rejects it; done means clean assistant tail with no error object.
 - 【Forbidden】Claim a known outcome or tool status with unknown evidence -> constructors reject it; populate evidence as native or inferred first, or keep the status unknown.
 - 【Forbidden】Manufacture native error codes -> `AgentError.code` stays absent unless native history provides one; kind plus message plus evidence is the complete record otherwise.
-- 【Hidden dependency】Before changing any v1 schema, update root `schemas/` and packaged `src/sesskit/schemas/` together and run cross-language envelope checks; the two copies must remain byte-identical or consumers validate against stale contracts.
+- 【Hidden dependency】Before changing any v1 schema, update root `schemas/` and packaged `src/seshkit/schemas/` together and run cross-language envelope checks; the two copies must remain byte-identical or consumers validate against stale contracts.
 - 【Hidden dependency】Before migrating another runtime to the typed layer, prove v1 parity (`to_v1_dicts()` byte-equal on fixtures plus sampled real histories) and preserve bounded tail reads; migrate one consumer at a time only after parity is shown.
 - 【Disambiguation】History-tail outcome versus process observation: `SessionOutcome.status` describes what landed on disk; current `live` / `pid` fields describe scanner observations. Neither proves host-managed ownership, and they must never be merged into one flag.
 - 【Disambiguation】List-version versus conversation-version: the list key excludes streaming state for stability while the conversation key includes it for freshness. Collapsing them either spams rescans or serves stale previews.
 - 【Disambiguation】Plain conversation versus rich activity: conversation is chat-readable user and assistant text; activity adds thinking, tool calls and results, structured requests, and evidence. Ordinary natural-language questions stay conversation text; only structured request shapes become interaction records.
 - 【Naming alignment】Outcome vocabulary (`done`, `pending`, `aborted`, `unknown`) is the typed-layer canonical form; list surfaces project the same facts through status-tag constants. Body text uses the typed names and entry indexes locate the list spellings.
 - 【Low confidence】Non-pilot runtimes have bounded structured-request samples (question and approval shapes observed in some histories, none confirmed in others); absence in a bounded sample never proves absence in the runtime (evidence: contract capability notes; pending: wider version-stratified sampling).
-- 【Ruling】[2026-09-29] The unified abstraction is SessKit-owned and application-neutral: native session identity and metadata, conversation, transcript, activity, outcome, error, tool-result, and schema contracts describe native history and generic evidence. Hosts own hosted identity, process ownership, question submission, transport, remote/mobile rendering, attention, and notifications. A neutral optional extension may supply host context without making any host mandatory or changing native facts. This is the target boundary; current coupling debt remains and extraction is not complete.
+- 【Ruling】[2026-09-29] The unified abstraction is SeshKit-owned and application-neutral: native session identity and metadata, conversation, transcript, activity, outcome, error, tool-result, and schema contracts describe native history and generic evidence. Hosts own hosted identity, process ownership, question submission, transport, remote/mobile rendering, attention, and notifications. A neutral optional extension may supply host context without making any host mandatory or changing native facts. This is the target boundary; current coupling debt remains and extraction is not complete.
 
 ## §6.5 Migration plan and unresolved decisions
 
@@ -494,7 +494,7 @@ behavior.
 ### What was extracted (2026-09-30 host-policy slice, S2b completion)
 
 The optional per-scan extension is now a real API:
-`parsers.common.HostExtension` (re-exported from `sesskit`), accepted as
+`parsers.common.HostExtension` (re-exported from `seshkit`), accepted as
 `host` by all six runtime scanners (`kimi` included for key plumbing only;
 its marker/ephemeral lines keep legacy defaults so listing behavior is
 unchanged) and by `RuntimeParser.scan_sessions` / `ParserRegistry.scan_all`
@@ -508,17 +508,17 @@ via `extra_keys`), Codex claim lookup (explicit `host_claim_provider` wins
 over the extension's), Pi live identity claims (neutral claim shape; instance
 matching via a host-supplied env key name, auto-included in env reads), Pi
 isolation-directory recognition and quota (`hosted_session_dir` moved to the
-host), Pi live-map location (neutral `SESSKIT_CACHE_DIR`/XDG default),
+host), Pi live-map location (neutral `SESHKIT_CACHE_DIR`/XDG default),
 the title-generation marker filter, the `oc-manager-` workspace exception
-(generic `.sesskit-ignore` stays), handoff-wrapper peeling (core clipping is
+(generic `.seshkit-ignore` stays), handoff-wrapper peeling (core clipping is
 now plain truncation; hosts transform excerpts before records are built),
 per-scan cache implementations (the process-global setter remains only as
-deprecated compatibility), the neutral `sesskit.cache.cache_dir()` default,
+deprecated compatibility), the neutral `seshkit.cache.cache_dir()` default,
 and legacy transcript schema ids (`accepted_schema_ids()`; neutral default
-accepts only `sesskit.transcript/v1`).
+accepts only `seshkit.transcript/v1`).
 
 Deleted: `hosted.py`, `pi_claims.py`, `codex_claims.py` (precedent). No
-importer remains in SessKit or Corral; `grep -rni corral src schemas`
+importer remains in SeshKit or Corral; `grep -rni corral src schemas`
 returns nothing.
 
 Still deferred: Kimi typed-activity adaptation (its scan keeps legacy
@@ -541,9 +541,9 @@ prefix defaults for older direct callers.
   the isolation predicate, title/excerpt policies, ephemeral prefixes, a
   cache, and legacy schema ids. `process_environ` reads generic keys always
   plus only declared host keys on the macOS path; on Linux the platform
-  returns the full proc environ but SessKit interprets only declared keys.]
+  returns the full proc environ but SeshKit interprets only declared keys.]
 - Should listing filters and title/excerpt policies be limited to caller
-  configuration, or does any reusable generic policy belong in SessKit core?
+  configuration, or does any reusable generic policy belong in SeshKit core?
 - How long must compatibility readers retain legacy wire identifiers and
   terminal-round fields, and which consumer/version evidence is sufficient to
   retire them?
@@ -556,9 +556,9 @@ prefix defaults for older direct callers.
 - After changing models or the registry adapter: run `python3 -m pytest tests/test_domain_models.py tests/test_models.py tests/test_registry_load.py -q` and confirm session-dict entry still adapts to path-based loaders without type errors.
 - After changing transcript or tool classification: run `python3 -m pytest tests/test_transcript.py tests/test_transcript_opencode_v2.py tests/test_activity.py -q` and confirm v1 event shapes plus pilot parity hold.
 - After changing status or outcome rules: run `python3 -m pytest tests/test_abnormal_endings.py tests/test_completion_id.py -q` and confirm error-bearing completions stay aborted with completion identity only on terminal tails.
-- After changing schemas: diff the dual copies with `diff schemas/session.v1.json src/sesskit/schemas/session.v1.json && diff schemas/conversation.v1.json src/sesskit/schemas/conversation.v1.json && diff schemas/transcript.v1.json src/sesskit/schemas/transcript.v1.json` and confirm all three pairs are byte-identical.
+- After changing schemas: diff the dual copies with `diff schemas/session.v1.json src/seshkit/schemas/session.v1.json && diff schemas/conversation.v1.json src/seshkit/schemas/conversation.v1.json && diff schemas/transcript.v1.json src/seshkit/schemas/transcript.v1.json` and confirm all three pairs are byte-identical.
 - After changing the typed pilot: run a parity check comparing `to_v1_dicts(load_activity(session))` against `load_events(session)` on fixtures plus sampled real histories for the pilot runtimes and confirm byte equality before touching any other runtime.
-- After changing any adapter or loader: run the shared conformance suite (`tests/test_conformance.py`) and the real-history gate (`sesskit verify --sample N`); both must pass with no parity or invariant failures before merge.
+- After changing any adapter or loader: run the shared conformance suite (`tests/test_conformance.py`) and the real-history gate (`seshkit verify --sample N`); both must pass with no parity or invariant failures before merge.
 - Live abstraction sweep (required when this layer changes): for every installed runtime with sessions, load the same session through the session-dict adapter and the direct path loader and confirm identical `(role, text)` sequences; then confirm every plain user text appears among event user texts.
 - Note: mocked load tests can stay green while real wiring is broken; the registry-load tests plus the same-session dual-path comparison above are both required before claiming abstraction correctness.
 

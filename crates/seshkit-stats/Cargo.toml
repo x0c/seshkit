@@ -1,0 +1,21 @@
+[package]
+name = "seshkit-stats"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Multi-core windowed activity and usage projection over local coding-agent histories (SeshKit native engine)"
+repository = "https://github.com/x0c/seshkit"
+rust-version = "1.88"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
+rayon = "1"
+memchr = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+seshkit-core = { path = "../seshkit-core" }
+time = { version = "0.3", features = ["parsing", "formatting", "local-offset"] }
+
+[[bin]]
+name = "seshkit-stats"
+path = "src/bin/seshkit-stats.rs"

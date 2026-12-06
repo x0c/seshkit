@@ -5,10 +5,10 @@ are tracked below; an unchecked step is not a delivered capability.
 
 ## Decision and boundaries
 
-> **Superseded direction (2026-12-04):** The original selective-acceleration scope below was superseded by the owner's decision to rewrite SessKit completely in Rust (`sesskit-core` + standalone `sesskit` CLI binary) and ultimately retire the Python implementation. See [Full Rust rewrite and Python retirement](#full-rust-rewrite-and-python-retirement-adopted-2026-12-04) for the active roadmap; the historical v0.3.0–v0.3.1 acceptance records below remain intact.
+> **Superseded direction (2026-12-04):** The original selective-acceleration scope below was superseded by the owner's decision to rewrite SeshKit completely in Rust (`seshkit-core` + standalone `seshkit` CLI binary) and ultimately retire the Python implementation. See [Full Rust rewrite and Python retirement](#full-rust-rewrite-and-python-retirement-adopted-2026-12-04) for the active roadmap; the historical v0.3.0–v0.3.1 acceptance records below remain intact.
 
-Gradually replace performance-critical SessKit internals with one reusable Rust
-core. Extend the existing `crates/sesskit-stats` implementation rather than
+Gradually replace performance-critical SeshKit internals with one reusable Rust
+core. Extend the existing `crates/seshkit-stats` implementation rather than
 starting another runtime parser in a consumer. Keep the public Python API,
 normalized models, JSON envelopes, schemas, read-only history access and native
 error/completion evidence compatible. The owner requested an implementation,
@@ -65,7 +65,7 @@ The first release replaces full JSON decoding on compact listing projections:
   interpretation and public models. No history-writing or additional cache is
   introduced.
 - Native support is selected automatically when installed and can be disabled
-  with `SESSKIT_NATIVE=0`. Missing native support or an unsupported JSON encoding
+  with `SESHKIT_NATIVE=0`. Missing native support or an unsupported JSON encoding
   uses the existing Python path. No model/account data is sent elsewhere.
 - Ship supported-platform native wheels, a pure-Python compatibility wheel and
   source from the same accepted commit. Default installation must select a
@@ -137,7 +137,7 @@ existing Rust core:
   stripped binaries that cannot be loaded; installed `dlopen` is the acceptance
   gate ([rust-lang/rust#157750](https://github.com/rust-lang/rust/issues/157750)).
 - Keep the Python binding manifest at repository-root `Cargo.toml`, with its
-  Rust source under `crates/sesskit-python/src/`. A nested manifest selected
+  Rust source under `crates/seshkit-python/src/`. A nested manifest selected
   implicitly produced a spurious missing-root-manifest diagnostic during sdist
   creation; selecting it explicitly lost the root Python project. Source
   distribution rebuild is an acceptance gate, not just archive membership.
@@ -157,9 +157,9 @@ existing Rust core:
   `PATH`; when that is unavailable, publish the wheel the local build actually
   produced and state the covered platforms instead of assuming universal2.
 - **Version sync and the local release asset set (2026-11-15).** Besides
-  `pyproject.toml`, `src/sesskit/__init__.py`, `README.md`, `README.zh-CN.md`,
+  `pyproject.toml`, `src/seshkit/__init__.py`, `README.md`, `README.zh-CN.md`,
   `docs/INTEGRATION_GUIDE.md` and `tests/test_examples.py`, the version also
-  lives in `Cargo.toml`, the root `Cargo.lock` (`sesskit-python`) and `uv.lock`.
+  lives in `Cargo.toml`, the root `Cargo.lock` (`seshkit-python`) and `uv.lock`.
   `scripts/build_release.py --out dist --pure --sdist` builds the wheels and the
   sdist from the clean archive, `--index-only` rewrites `wheels.html` after a
   wheel built to another `--out` is swapped in, and a GitHub release also carries
@@ -201,7 +201,7 @@ New workflow action pins were checked at their exact commits for `node24`.
   native-enabled and 1,078 tests + 42 subtests with native disabled (32
   native-specific skips and one existing environment skip); Ruff and native
   Clippy/tests are clean.
-- [x] Real-history public wiring checked: installed-artifact `sesskit verify
+- [x] Real-history public wiring checked: installed-artifact `seshkit verify
   --sample 30` passed 153/153 session loads and 150 applicable event/reader
   comparisons (three expected unsupported Kimi typed-activity projections).
   Exact installed-artifact native/Python comparisons passed for 12 sessions:
@@ -267,18 +267,18 @@ and runtime acceptance remain owned by [CONTRACT.md](CONTRACT.md).
 
 Add `loop_count: int | None` (model-decision iteration count) across all six active
 runtimes (`claude`, `codex`, `opencode`, `pi`, `antigravity`, `cursor`) using the shared
-Rust core and PyO3 bindings, with exact `SESSKIT_NATIVE=0` Python fallback parity:
+Rust core and PyO3 bindings, with exact `SESHKIT_NATIVE=0` Python fallback parity:
 
-- **`crates/sesskit-stats/src/loops.rs`**: streaming/Serde `IgnoredAny` counters for
+- **`crates/seshkit-stats/src/loops.rs`**: streaming/Serde `IgnoredAny` counters for
   `claude`, `codex`, `pi`, `antigravity`, and `cursor` (`store.db` WAL-visible `mode=ro`
   connection, never `immutable=1`). Non-JSON-object/malformed/trailing-partial lines
   are skipped identically to Python; rows containing non-standard Python JSON tokens
   (`NaN`, `Infinity`, lone surrogates) fall back per file to the Python decoder.
   `count_many` runs files/stores in parallel via `rayon`.
-- **`crates/sesskit-stats/src/opencode_list.rs`**: adds `loop_count` directly to
+- **`crates/seshkit-stats/src/opencode_list.rs`**: adds `loop_count` directly to
   `SessionAggregate` inside the existing single-batch OpenCode v2 SQLite query.
   OpenCode v1 computes the matching `loop_count` subquery in `_SCAN_SELECT` / `_SESSION_SQL`.
-- **`crates/sesskit-python/src/lib.rs`**: exposes `count_loops_many(items)` releasing
+- **`crates/seshkit-python/src/lib.rs`**: exposes `count_loops_many(items)` releasing
   the GIL via `py.detach` and bumps `PROTOCOL_VERSION` to `2` so older native binaries
   without `loop_count` fall back cleanly to Python.
 - **Listing & cache wiring**: `scan_sessions` in `claude`, `codex`, and `cursor`
@@ -291,25 +291,25 @@ Rust core and PyO3 bindings, with exact `SESSKIT_NATIVE=0` Python fallback parit
 
 ## Full Rust rewrite and Python retirement (adopted 2026-12-04)
 
-Owner direction (2026-12-04): advance SessKit from selective native acceleration to a complete Rust rewrite whose ultimate goal is retiring the Python implementation and runtime dependency (`src/sesskit/`, `pyproject.toml`, `crates/sesskit-python`).
+Owner direction (2026-12-04): advance SeshKit from selective native acceleration to a complete Rust rewrite whose ultimate goal is retiring the Python implementation and runtime dependency (`src/seshkit/`, `pyproject.toml`, `crates/seshkit-python`).
 
 ### Target workspace layout
 
-During transition, the repository root `Cargo.toml` acts as both the Cargo workspace manifest and the `sesskit-python` package manifest so existing Maturin/CI/wheel builds stay green until cutover:
+During transition, the repository root `Cargo.toml` acts as both the Cargo workspace manifest and the `seshkit-python` package manifest so existing Maturin/CI/wheel builds stay green until cutover:
 
-- `crates/sesskit-core`: pure-Rust library crate owning normalized models, JSON envelopes, exit codes, safe atomic output paths, time-bound parsing, L2 cache, runtime registry, and all 7 runtime parsers (`claude`, `codex`, `opencode`, `pi`, `antigravity`, `cursor`, `kimi`), plus activity/transcript, usage, performance, stats, skills, and streaming engines.
-- `crates/sesskit-cli`: standalone `sesskit` native binary (`clap`-based CLI) matching the existing 14-subcommand surface (`list`, `search`, `show`, `export`, `usage`, `performance`, `stats`, `skills`, `share`, `stream`, `verify`, `version`, `upgrade`, `describe`) and JSON envelopes/exit codes.
-- `crates/sesskit-stats`: existing multi-core windowed stats & streaming primitives; gradually consolidated into or re-exported by `sesskit-core` without breaking existing `sesskit-stats` callers.
-- `crates/sesskit-python`: transitional PyO3 bridge kept only while Python remains the differential oracle; deleted at final cutover.
+- `crates/seshkit-core`: pure-Rust library crate owning normalized models, JSON envelopes, exit codes, safe atomic output paths, time-bound parsing, L2 cache, runtime registry, and all 7 runtime parsers (`claude`, `codex`, `opencode`, `pi`, `antigravity`, `cursor`, `kimi`), plus activity/transcript, usage, performance, stats, skills, and streaming engines.
+- `crates/seshkit-cli`: standalone `seshkit` native binary (`clap`-based CLI) matching the existing 14-subcommand surface (`list`, `search`, `show`, `export`, `usage`, `performance`, `stats`, `skills`, `share`, `stream`, `verify`, `version`, `upgrade`, `describe`) and JSON envelopes/exit codes.
+- `crates/seshkit-stats`: existing multi-core windowed stats & streaming primitives; gradually consolidated into or re-exported by `seshkit-core` without breaking existing `seshkit-stats` callers.
+- `crates/seshkit-python`: transitional PyO3 bridge kept only while Python remains the differential oracle; deleted at final cutover.
 
 ### Incremental milestones and parity gates
 
-1. **M1 — Workspace, `sesskit-core` foundation, `sesskit-cli` binary & parity harness:**
-   - Establish root Cargo workspace (`sesskit-core`, `sesskit-cli`, `sesskit-stats`, root `sesskit-python`).
-   - Implement core envelope/exit-code/error contract, time-bound parser, atomic write safety, and `sesskit-core` stats/interval math (`active_intervals`, `clip_interval_to_window`, `union_seconds`, `summarize_session`, `rollup_projects`).
-   - Ship the standalone `sesskit` Rust binary with `version`, `describe`, and `stats` (backed by native `sesskit-stats` collection + parity-checked `sesskit.stats/v1` ledger output), verified by an automated black-box CLI parity harness against Python `sesskit`.
+1. **M1 — Workspace, `seshkit-core` foundation, `seshkit-cli` binary & parity harness:**
+   - Establish root Cargo workspace (`seshkit-core`, `seshkit-cli`, `seshkit-stats`, root `seshkit-python`).
+   - Implement core envelope/exit-code/error contract, time-bound parser, atomic write safety, and `seshkit-core` stats/interval math (`active_intervals`, `clip_interval_to_window`, `union_seconds`, `summarize_session`, `rollup_projects`).
+   - Ship the standalone `seshkit` Rust binary with `version`, `describe`, and `stats` (backed by native `seshkit-stats` collection + parity-checked `seshkit.stats/v1` ledger output), verified by an automated black-box CLI parity harness against Python `seshkit`.
 2. **M2 — Runtime parsers & core snapshot commands (`list`, `search`, `show`, `export`):**
-   - Port all 7 runtime parsers (`claude`, `codex`, `opencode`, `pi`, `antigravity`, `cursor`, `kimi`) and L2 session cache into `sesskit-core`.
+   - Port all 7 runtime parsers (`claude`, `codex`, `opencode`, `pi`, `antigravity`, `cursor`, `kimi`) and L2 session cache into `seshkit-core`.
    - Gate each runtime on differential parity against the 78 Python test files plus real-history live verification (`status_tag`, `last_agent_msg`, `load_events`, abnormal endings).
 3. **M3 — Typed activity, turns, model evidence, skills & verification (`share`, `skills`, `verify`):**
    - Port unified transcript/activity projection, turn boundaries, model selection evidence, skill invocation normalization, and `verify` conformance checks.
@@ -317,21 +317,21 @@ During transition, the repository root `Cargo.toml` acts as both the Cargo works
    - Port native usage/cost, performance/throughput adapters, read-only JSONL streaming with history degradation, and native binary self-upgrade.
 5. **M5 — Python retirement & standalone release cutover:**
    - Replace `pip`/wheel distribution with standalone prebuilt Rust binaries (macOS ARM64/x86_64, Linux ARM64/x86_64, Windows) via GitHub Releases / Homebrew / `cargo`.
-   - Remove `src/sesskit/`, `pyproject.toml`, `crates/sesskit-python`, and convert root `Cargo.toml` into a pure virtual workspace.
+   - Remove `src/seshkit/`, `pyproject.toml`, `crates/seshkit-python`, and convert root `Cargo.toml` into a pure virtual workspace.
 
 ### Non-negotiable invariants during rewrite
 
-- Keep existing Python tests, Maturin native wheel builds, and `cargo test --locked --manifest-path crates/sesskit-stats/Cargo.toml` passing at every milestone until M5.
+- Keep existing Python tests, Maturin native wheel builds, and `cargo test --locked --manifest-path crates/seshkit-stats/Cargo.toml` passing at every milestone until M5.
 - Every migrated command must pass black-box JSON envelope, exit code, and error-path parity against the Python CLI before being marked complete.
 - Never silently drop abnormal endings or map error-bearing completion markers to `STATUS_DONE`.
 
 ### Rewrite progress and parity nuances (verified 2026-12-04)
 
-- [x] **M1 (`654ce09`)**: Root `Cargo.toml` upgraded to a mixed root-package + Cargo workspace (`sesskit-core`, `sesskit-cli`, `sesskit-stats`, root `sesskit-python`); removed redundant `crates/sesskit-stats/Cargo.lock`; implemented `envelope`, `timeutil`, `paths`, `stats`, `describe` and standalone `sesskit` binary (`version`, `describe`, `stats`), plus black-box parity suite `tests/test_rust_cli_parity.py`.
-- [x] **M2 (`c148f9e`, `7c25e96`)**: Ported all 7 runtime parsers (`claude`, `codex`, `opencode`, `kimi`, `cursor`, `pi`, `antigravity`) and `list`, `search`, `show`, `export` to `sesskit-core` and `sesskit-cli`. Release cold `list` across all 7 runtimes (101 sessions, no L2 cache) measured 0.969 s.
-- [x] **M3 (`8f1082a`)**: Implemented `share` (`sesskit.transcript/v1`), `skills` (`sesskit.skills/v1`), and `verify` in `sesskit-core` and `sesskit-cli`. Verified 37 Rust tests, 0 Clippy warnings (`--workspace --all-targets -- -D warnings`), 17/17 black-box parity tests, and live release `verify --sample 10` (51 sessions, 15,564 events, 63 skills, 0 failures in 1.608 s).
-- [x] **M4 (`775067e`)**: Implemented `usage` (`sesskit.usage/v1`), `performance` (`sesskit.performance/v1`), `stream` (`sesskit.message-stream/v1` bare JSONL observer with `--once`, budgets, and cursor resume), and native `upgrade` (`--dry-run` / `--offline`). All 14/14 CLI commands now run natively in Rust (`sesskit-cli`) with 0 Clippy warnings and 18/18 black-box parity tests passing.
-- [x] **M5 (2026-12-04)**: Converted repository-root `Cargo.toml` into a pure-Rust virtual workspace (`sesskit-core`, `sesskit-cli`, `sesskit-stats`), removed `src/sesskit/`, `crates/sesskit-python/`, `pyproject.toml`, `uv.lock`, `MANIFEST.in`, legacy Python `tests/`, `examples/`, `scripts/`, and PyPI/wheel workflows; ported end-to-end 14-command CLI tests to `crates/sesskit-cli/tests/cli_integration.rs`; added `.github/workflows/rust-release.yml` for 4-platform standalone binary builds and installed the native `sesskit` binary to `~/.local/bin/sesskit`.
+- [x] **M1 (`654ce09`)**: Root `Cargo.toml` upgraded to a mixed root-package + Cargo workspace (`seshkit-core`, `seshkit-cli`, `seshkit-stats`, root `seshkit-python`); removed redundant `crates/seshkit-stats/Cargo.lock`; implemented `envelope`, `timeutil`, `paths`, `stats`, `describe` and standalone `seshkit` binary (`version`, `describe`, `stats`), plus black-box parity suite `tests/test_rust_cli_parity.py`.
+- [x] **M2 (`c148f9e`, `7c25e96`)**: Ported all 7 runtime parsers (`claude`, `codex`, `opencode`, `kimi`, `cursor`, `pi`, `antigravity`) and `list`, `search`, `show`, `export` to `seshkit-core` and `seshkit-cli`. Release cold `list` across all 7 runtimes (101 sessions, no L2 cache) measured 0.969 s.
+- [x] **M3 (`8f1082a`)**: Implemented `share` (`seshkit.transcript/v1`), `skills` (`seshkit.skills/v1`), and `verify` in `seshkit-core` and `seshkit-cli`. Verified 37 Rust tests, 0 Clippy warnings (`--workspace --all-targets -- -D warnings`), 17/17 black-box parity tests, and live release `verify --sample 10` (51 sessions, 15,564 events, 63 skills, 0 failures in 1.608 s).
+- [x] **M4 (`775067e`)**: Implemented `usage` (`seshkit.usage/v1`), `performance` (`seshkit.performance/v1`), `stream` (`seshkit.message-stream/v1` bare JSONL observer with `--once`, budgets, and cursor resume), and native `upgrade` (`--dry-run` / `--offline`). All 14/14 CLI commands now run natively in Rust (`seshkit-cli`) with 0 Clippy warnings and 18/18 black-box parity tests passing.
+- [x] **M5 (2026-12-04)**: Converted repository-root `Cargo.toml` into a pure-Rust virtual workspace (`seshkit-core`, `seshkit-cli`, `seshkit-stats`), removed `src/seshkit/`, `crates/seshkit-python/`, `pyproject.toml`, `uv.lock`, `MANIFEST.in`, legacy Python `tests/`, `examples/`, `scripts/`, and PyPI/wheel workflows; ported end-to-end 14-command CLI tests to `crates/seshkit-cli/tests/cli_integration.rs`; added `.github/workflows/rust-release.yml` for 4-platform standalone binary builds and installed the native `seshkit` binary to `~/.local/bin/seshkit`.
 
 Key format/parity rules confirmed against live histories during M2–M3:
 
@@ -403,7 +403,7 @@ existing compatible pins until their owners can verify a native replacement.
 | Packaging | Verify the immutable native artifact or locked source revision from independent installation paths. Inspect the installed dependency graph, including extras and transitive pins. Remove Python wheel dependencies and legacy setup routes only after the consumer's default path and fixtures pass. |
 
 A read-only integration has passed its fresh-install and default-path gates
-with native list/transcript intake and no Python SessKit installed. A separate
+with native list/transcript intake and no Python SeshKit installed. A separate
 bounded sampling integration uses native message and relation evidence and
 passes with Python site packages disabled. Its optional execution controller
 still installs the archived wheel through a history extra; the sampler result
@@ -413,7 +413,7 @@ does not close that transitive packaging gate.
 Python activity/turn/reader interfaces or the host feed normalizer. Preserve
 those dependencies rather than synthesizing sequence or terminal evidence in
 consumers. See [maintenance](MAINTENANCE.md#python-source-archive) for the
-archive and [the published preview](https://github.com/x0c/sesskit/releases/tag/v0.3.20)
+archive and [the published preview](https://github.com/x0c/seshkit/releases/tag/v0.3.20)
 for the opt-in native build.
 
 #### Installed-consumer conversation gate
@@ -507,7 +507,7 @@ is gated on compatibility and distribution. The review compared source
 `2cdd786` with the digest-verified public `v0.3.19` native-accelerated Python
 wheel. Both report `0.3.19`; the corresponding GitHub release contains wheels
 and a source archive, not standalone executables. The [four-platform workflow
-for `2cdd786`](https://github.com/x0c/sesskit/actions/runs/47294653282) failed
+for `2cdd786`](https://github.com/x0c/seshkit/actions/runs/47294653282) failed
 at Clippy on every runner. The aarch64 macOS release build and 40 workspace
 tests passed locally; strict Clippy and `cargo fmt --all --check` failed.
 
@@ -549,7 +549,7 @@ prefixes. CPU sampling attributes about half of all-list cycle weight to the
 Codex scan, about 71% of the OpenCode-only sample to JSON deserialization, and
 about 37% of the Pi-only sample to loop counting after entries were already
 parsed. Reuse the compact OpenCode listing and JSONL projection code in
-`sesskit-stats`, skip large tool payloads with [Serde's discarded-data
+`seshkit-stats`, skip large tool payloads with [Serde's discarded-data
 pattern](https://serde.rs/ignored-any.html), and derive loop counts in the same
 pass where rules allow. Reduce candidate and decoded-byte work before tuning
 parallelism; lowering Rayon to two threads reduced memory but increased latency
@@ -564,13 +564,13 @@ small fixture's speed nor matching counts certify full compatibility.
 
 ### Downstream cutover, Claude model fix & CI split (2026-12-04)
 
-- **Full downstream consumer cutover:** All primary downstream consumers (`Corral`, `AgentSessionControl`, `corral-knowme`, `homebrew-tap`) were migrated off the Python `sesskit` package to the native Rust `sesskit` CLI binary (`v0.3.20` installed at `~/.local/bin/sesskit`). The local `~/.local/bin/corral` pipx venv was switched to the migrated `Corral` and `AgentSessionControl` checkouts with legacy Python `sesskit` (`0.3.19`) removed; `import sesskit` raises `ImportError`, while live `corral list`/`show`/`share`/`context`/`diagnose`, `SessionStore(20).refresh()` (81 sessions across 7 runtimes), `RichReader`/`open_activity_reader`/`derive_turns`/`load_session_model`/`attention_signals`, and OpenCode `RichReader.read_earlier` passed with zero errors across all 5 active local runtimes (`codex`, `cursor`, `kimi`, `opencode`, `pi`; `claude` and `antigravity` had zero local samples). Consumer repo changes are currently local and uncommitted pending release packaging.
-- **Claude usage model preservation (`a7a2faf`):** Fixed `claude_usage` in `crates/sesskit-core/src/activity/runtimes.rs` so `model` metadata is retained even when the token `usage` object is absent. Verified locally with `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` (0 warnings), `cargo test --workspace --all-features --locked` (64/64 passed), and `sesskit verify --sample 5` (21/21 loaded, 13,281 events, 0 failures; `claude`/`antigravity` unverified with 0 local samples).
+- **Full downstream consumer cutover:** All primary downstream consumers (`Corral`, `AgentSessionControl`, `corral-knowme`, `homebrew-tap`) were migrated off the Python `seshkit` package to the native Rust `seshkit` CLI binary (`v0.3.20` installed at `~/.local/bin/seshkit`). The local `~/.local/bin/corral` pipx venv was switched to the migrated `Corral` and `AgentSessionControl` checkouts with legacy Python `seshkit` (`0.3.19`) removed; `import seshkit` raises `ImportError`, while live `corral list`/`show`/`share`/`context`/`diagnose`, `SessionStore(20).refresh()` (81 sessions across 7 runtimes), `RichReader`/`open_activity_reader`/`derive_turns`/`load_session_model`/`attention_signals`, and OpenCode `RichReader.read_earlier` passed with zero errors across all 5 active local runtimes (`codex`, `cursor`, `kimi`, `opencode`, `pi`; `claude` and `antigravity` had zero local samples). Consumer repo changes are currently local and uncommitted pending release packaging.
+- **Claude usage model preservation (`a7a2faf`):** Fixed `claude_usage` in `crates/seshkit-core/src/activity/runtimes.rs` so `model` metadata is retained even when the token `usage` object is absent. Verified locally with `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` (0 warnings), `cargo test --workspace --all-features --locked` (64/64 passed), and `seshkit verify --sample 5` (21/21 loaded, 13,281 events, 0 failures; `claude`/`antigravity` unverified with 0 local samples).
 - **CI vs. Release workflow split (`a7a2faf`):** Split fast push/PR CI into `.github/workflows/ci.yml` (`paths-ignore` for docs/Markdown, `cancel-in-progress: true`, `Swatinem/rust-cache@v2`, `timeout-minutes: 15`, `lint` on `ubuntu-24.04` + `test` on `ubuntu-24.04`/`macos-15`), narrowed `.github/workflows/rust-release.yml` to `v*` tags and `workflow_dispatch` with `Swatinem/rust-cache@v2` and `timeout-minutes: 25`, added `rust-toolchain.toml` (`stable`, `minimal`, `rustfmt`, `clippy`), and added `.githooks/pre-push` (`core.hooksPath .githooks`) mirroring the CI gate locally. Pushed `a7a2faf` to `main`; online GitHub Actions run status for `a7a2faf` remains unverified from tool output due to expired local `gh` token.
 
 ### Persistent `SessionMetaCache` across all six runtimes (`97a4bd7`, 2026-12-05)
 
-- **SQLite metadata cache (`crates/sesskit-core/src/parsers/cache.rs`):** Added `SessionMetaCache` (`~/.cache/sesskit/session-list-v1.sqlite`, WAL mode, `SESSKIT_CACHE=0` opt-out) across all six runtime parsers (`antigravity`, `claude`, `codex`, `cursor`, `opencode`, `pi`), deferring live `cwd_exists`, `display_time`, `cwd_display`, and title overlays to `finalize_session()`.
-- **Cursor WAL stamp split (`crates/sesskit-core/src/parsers/cursor.rs`):** List-level `chat_stamp()` continues to omit `store.db-wal` per `docs/CONTRACT.md`, while `loop_count=true` queries use a separate `chat_loop_stamp()` that folds in `store.db-wal` `(mtime, size)` so uncheckpointed WAL appends invalidate cached `loop_count` values without violating the list-level signature contract.
-- **Verification & rollout:** `cargo test --workspace` (65 passed), `cargo clippy --workspace --all-targets` (0 warnings), pushed `97a4bd7` to `origin/main`, installed `--release` binary to `~/.local/bin/sesskit`, and updated downstream pins (`AgentSessionControl@cf5b63d`, `Corral/cli@6ba0d73`, `AgentFlex@d17ca03`, `corral-knowme@5f132f2`). Cross-repo Rust cutover invariants are promoted to `~/.config/agentsync/docs/AGENT_SESSION_INTEGRATION_GUIDE.md`.
+- **SQLite metadata cache (`crates/seshkit-core/src/parsers/cache.rs`):** Added `SessionMetaCache` (`~/.cache/seshkit/session-list-v1.sqlite`, WAL mode, `SESHKIT_CACHE=0` opt-out) across all six runtime parsers (`antigravity`, `claude`, `codex`, `cursor`, `opencode`, `pi`), deferring live `cwd_exists`, `display_time`, `cwd_display`, and title overlays to `finalize_session()`.
+- **Cursor WAL stamp split (`crates/seshkit-core/src/parsers/cursor.rs`):** List-level `chat_stamp()` continues to omit `store.db-wal` per `docs/CONTRACT.md`, while `loop_count=true` queries use a separate `chat_loop_stamp()` that folds in `store.db-wal` `(mtime, size)` so uncheckpointed WAL appends invalidate cached `loop_count` values without violating the list-level signature contract.
+- **Verification & rollout:** `cargo test --workspace` (65 passed), `cargo clippy --workspace --all-targets` (0 warnings), pushed `97a4bd7` to `origin/main`, installed `--release` binary to `~/.local/bin/seshkit`, and updated downstream pins (`AgentSessionControl@cf5b63d`, `Corral/cli@6ba0d73`, `AgentFlex@d17ca03`, `corral-knowme@5f132f2`). Cross-repo Rust cutover invariants are promoted to `~/.config/agentsync/docs/AGENT_SESSION_INTEGRATION_GUIDE.md`.
 

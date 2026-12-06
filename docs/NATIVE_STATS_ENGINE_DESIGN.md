@@ -1,7 +1,7 @@
 # Native stats engine design
 
 Status: adopted 2026-11-04 (owner decision, consumer requirement from the
-Corral `agentflex` card); implemented in `crates/sesskit-stats`, parity
+Corral `agentflex` card); implemented in `crates/seshkit-stats`, parity
 verified (§7).
 
 ## 1. Purpose and boundary
@@ -13,7 +13,7 @@ cold run). It exists because the Python reference implementation reads and
 fully interprets every session twice and takes 15–25 s for the same window,
 and because a consumer distributed through `npx` cannot run Python.
 
-The engine is part of SessKit, not a consumer parser: it implements the same
+The engine is part of SeshKit, not a consumer parser: it implements the same
 native-history interpretation rules as the Python reference for the projection
 it serves, and it is verified against that reference on real histories. It
 does not replace the Python API, transcripts, outcomes or the full usage
@@ -37,7 +37,7 @@ Aggregates derived from it (sessions per runtime, in-window token total,
 active intervals, hour-by-weekday histogram) are pure functions over this
 projection.
 
-### Shared time aggregates (`sesskit_stats::aggregate`, 2026-11-08)
+### Shared time aggregates (`seshkit_stats::aggregate`, 2026-11-08)
 
 The time-derived aggregates live in the crate so every consumer (AgentFlex,
 Corral, future cards) gets the same numbers; consumers call them instead of
@@ -86,7 +86,7 @@ record to its native record time removes that mismatch.
 ## 3. Interpretation rules (must equal the Python reference)
 
 Usage collection, normalization, reconciliation and the `known_total` total
-follow `src/sesskit/usage.py`:
+follow `src/seshkit/usage.py`:
 
 - Collectors per runtime: Claude message usage (fragments of one response
   share `message.id`), Claude `cost-state` session rollups; Codex
@@ -152,7 +152,7 @@ Every runtime resolves its root from the user's home directory, which is
 
 The Python parsers currently hard-code the defaults (except OpenCode's
 `XDG_DATA_HOME`/`OPENCODE_DATA_DIR`); honoring these overrides there is an
-open SessKit improvement. The native engine honors them. Cursor's agent CLI
+open SeshKit improvement. The native engine honors them. Cursor's agent CLI
 store location is unverified and out of the engine's scope.
 
 ## 7. Listing rules, activity definition and parity results (2026-11-04)
@@ -162,8 +162,8 @@ Session set (a session is excluded with an explicit reason, never silently):
 - `internal_agent`: Claude teammate/subagent files (head rules of
   `_is_internal_claude_session`), Codex `thread_source = "subagent"`.
 - `missing_cwd` / `ephemeral_marker`: missing or deleted working directory, or
-  a `.sesskit-ignore` marker, for **every** runtime. The Python OpenCode and Pi
-  listings do not apply this drop yet (open SessKit gap; the AGENTS.md rule
+  a `.seshkit-ignore` marker, for **every** runtime. The Python OpenCode and Pi
+  listings do not apply this drop yet (open SeshKit gap; the AGENTS.md rule
   says resume-style listings drop missing cwd).
 - `empty_history`: no real user prompt — Claude non-meta user text outside the
   local-command wrappers (`_SKIP_PREFIXES`); Codex `event_msg.user_message` or a
@@ -203,7 +203,7 @@ reaches the model always consumes input (system prompt, context, the message)
 and output tokens; zero is evidence of no model call, not of a cheap one.
 
 Parity on the owner's real histories (7-day window, harness
-`crates/sesskit-stats/scripts/parity.py`, Python run against the committed
+`crates/seshkit-stats/scripts/parity.py`, Python run against the committed
 snapshot): total tokens 373/373 sessions exact (after the performance rework:
 375/375 for 7 days and 1,073/1,073 for 30 days); pruned versus full reads
 0 differences over 379 sessions (1,090 for 30 days); session set identical except 27 sessions the

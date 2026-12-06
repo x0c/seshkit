@@ -57,5 +57,5 @@ jobs:
         run: cargo test --workspace --all-features --locked
       - name: Smoke test CLI
         run: |
-          cargo run --locked -p sesskit-cli -- --version
-          cargo run --locked -p sesskit-cli -- describe > /dev/null
+          cargo run --locked -p seshkit-cli -- --version
+          cargo run --locked -p seshkit-cli -- describe > /dev/null

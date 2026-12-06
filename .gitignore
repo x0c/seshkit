@@ -11,5 +11,5 @@ venv/
 .DS_Store
 crates/*/target/
 /target/
-src/sesskit/*.so
-src/sesskit/*.pyd
+src/seshkit/*.so
+src/seshkit/*.pyd

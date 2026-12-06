@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/sesskit-core",
-    "crates/sesskit-cli",
-    "crates/sesskit-stats",
+    "crates/seshkit-core",
+    "crates/seshkit-cli",
+    "crates/seshkit-stats",
 ]
 
 [profile.release]

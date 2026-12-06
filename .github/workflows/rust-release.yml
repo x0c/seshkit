@@ -53,19 +53,19 @@ jobs:
           cargo test --workspace --all-features --locked
       - name: Build release binary
         run: |
-          cargo build --release --locked --target ${{ matrix.target }} -p sesskit-cli
+          cargo build --release --locked --target ${{ matrix.target }} -p seshkit-cli
           mkdir -p dist
-          cp target/${{ matrix.target }}/release/sesskit dist/sesskit
-          tar -czf dist/sesskit-${{ matrix.target }}.tar.gz -C dist sesskit
-          rm dist/sesskit
+          cp target/${{ matrix.target }}/release/seshkit dist/seshkit
+          tar -czf dist/seshkit-${{ matrix.target }}.tar.gz -C dist seshkit
+          rm dist/seshkit
           git rev-parse HEAD > dist/source-commit.txt
-          (cd dist && shasum -a 256 sesskit-${{ matrix.target }}.tar.gz > SHA256SUMS)
+          (cd dist && shasum -a 256 seshkit-${{ matrix.target }}.tar.gz > SHA256SUMS)
       - name: Smoke test release binary
         run: |
-          ./target/${{ matrix.target }}/release/sesskit --version
-          ./target/${{ matrix.target }}/release/sesskit describe > /dev/null
+          ./target/${{ matrix.target }}/release/seshkit --version
+          ./target/${{ matrix.target }}/release/seshkit describe > /dev/null
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, node24
         with:
-          name: sesskit-${{ matrix.target }}
+          name: seshkit-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error

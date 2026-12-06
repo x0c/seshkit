@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/x0c/sesskit/schemas/message-evidence.v1.json",
-  "title": "SessKit visible messages with native record evidence",
+  "$id": "https://github.com/x0c/seshkit/schemas/message-evidence.v1.json",
+  "title": "SeshKit visible messages with native record evidence",
   "type": "object",
   "required": ["schema", "runtime", "id", "count", "messages"],
   "properties": {
-    "schema": {"const": "sesskit.message-evidence/v1"},
+    "schema": {"const": "seshkit.message-evidence/v1"},
     "runtime": {"type": "string"},
     "id": {"type": "string", "minLength": 1},
     "count": {"type": "integer", "minimum": 0},

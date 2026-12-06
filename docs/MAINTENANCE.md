@@ -1,16 +1,16 @@
-# Maintenance (SessKit maintainers)
+# Maintenance (SeshKit maintainers)
 
 ## Rust release
 
 Build the standalone CLI from an exact immutable source commit. The CLI and
 core versions live in their `Cargo.toml` files and in `Cargo.lock`; the
-`sesskit-stats` crate has an independent version. Use a release tag whose
-version matches `sesskit --version` on the built executable.
+`seshkit-stats` crate has an independent version. Use a release tag whose
+version matches `seshkit --version` on the built executable.
 
 The [Rust build workflow](../.github/workflows/rust-release.yml) runs locked
 workspace lint/tests and a binary smoke test on macOS and glibc Linux, both
 ARM64 and x86-64. Run it on the intended source before publication. The
-artifact is `sesskit-<target>.tar.gz`, with a `source-commit.txt` and a
+artifact is `seshkit-<target>.tar.gz`, with a `source-commit.txt` and a
 `SHA256SUMS` for each target. Download the workflow artifacts, verify their
 source identity and recorded digests, then build a combined digest manifest
 over only the four `.tar.gz` archives. Upload the verified archives,
@@ -22,9 +22,9 @@ basenames and must work in the download directory.
 For single-platform local verification independent of CI:
 
 ```bash
-cargo build --release --locked -p sesskit-cli
-./target/release/sesskit --version
-./target/release/sesskit describe
+cargo build --release --locked -p seshkit-cli
+./target/release/seshkit --version
+./target/release/seshkit describe
 ```
 
 Repeat verification on a fresh installation from the actual GitHub download.
@@ -35,8 +35,8 @@ published Python upgrader needs a compatible wheel.
 
 ## Python source archive
 
-The last Python source is frozen at [tag v0.3.19](https://github.com/x0c/sesskit/tree/v0.3.19).
-The corresponding [release](https://github.com/x0c/sesskit/releases/tag/v0.3.19)
+The last Python source is frozen at [tag v0.3.19](https://github.com/x0c/seshkit/tree/v0.3.19).
+The corresponding [release](https://github.com/x0c/seshkit/releases/tag/v0.3.19)
 retains the wheels, Python source distribution, and their checksums. Use that
 immutable tag/release for Python API consumers and differential verification.
 Do not copy the retired implementation back into the active Rust tree or

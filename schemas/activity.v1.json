@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/x0c/sesskit/schemas/activity.v1.json",
-  "title": "SessKit activity snapshot",
+  "$id": "https://github.com/x0c/seshkit/schemas/activity.v1.json",
+  "title": "SeshKit activity snapshot",
   "type": "object",
   "required": ["schema", "runtime", "id", "state", "revision", "events", "turns"],
   "properties": {
-    "schema": {"const": "sesskit.activity/v1"},
+    "schema": {"const": "seshkit.activity/v1"},
     "runtime": {"type": "string"},
     "id": {"type": "string", "minLength": 1},
     "state": {"enum": ["available", "empty"]},

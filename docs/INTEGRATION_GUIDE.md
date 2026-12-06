@@ -1,14 +1,14 @@
 # Integration guide
 
 Build a local history search tool, an analysis script, or a session client without
-maintaining a parser for each coding agent. SessKit reads native history; your
+maintaining a parser for each coding agent. SeshKit reads native history; your
 application owns indexing, presentation, transport, and actions. Host-supplied
-live events can also be normalized through the message stream; SessKit never
+live events can also be normalized through the message stream; SeshKit never
 takes execution ownership.
 
 ## Scope and integration requirements
 
-External developers must be able to adopt SessKit without any downstream host.
+External developers must be able to adopt SeshKit without any downstream host.
 First-use examples cover search ingestion, native usage and outcome inspection,
 and incremental consumption. They use public APIs only, do not launch agents or
 modify history, and introduce no telemetry, network service, or runtime dependency.
@@ -20,28 +20,28 @@ commands or a new typed JSON schema.
 
 Use the [message streaming guide](MESSAGE_STREAMING_GUIDE.md) for the additive
 Python `open_message_stream` API, caller-owned native feed bridge, and
-`sesskit stream` JSONL protocol. Missing or failed live inputs degrade to existing
+`seshkit stream` JSONL protocol. Missing or failed live inputs degrade to existing
 history automatically. The v0.3.17 release below includes this surface; existing
 snapshot command envelopes and schemas remain unchanged.
 
 ## Install a fixed release
 
-SessKit is not on PyPI. On macOS and Linux, with Python 3.10+ and pip, activate your
+SeshKit is not on PyPI. On macOS and Linux, with Python 3.10+ and pip, activate your
 project's virtual environment and install the published wheel. If you need a new
 environment, run `python3 -m venv .venv && . .venv/bin/activate` first.
 
 ```bash
-python -m pip install --no-index --find-links "https://github.com/x0c/sesskit/releases/expanded_assets/v0.3.17" sesskit
-python -m sesskit describe
+python -m pip install --no-index --find-links "https://github.com/x0c/seshkit/releases/expanded_assets/v0.3.17" seshkit
+python -m seshkit describe
 ```
 
-For later upgrades, run `sesskit upgrade --dry-run` to check without writing and
-`sesskit upgrade` to upgrade a supported pip-managed installation with version
+For later upgrades, run `seshkit upgrade --dry-run` to check without writing and
+`seshkit upgrade` to upgrade a supported pip-managed installation with version
 readback. The CLI discovers the release and handles the tag/package-version split.
 
 This avoids Git and local build tools. Use the same interpreter for installation
 and your application. The index selects a compatible prebuilt Rust wheel or the
-pure-Python fallback. Set `SESSKIT_NATIVE=0` to disable native projection; public
+pure-Python fallback. Set `SESHKIT_NATIVE=0` to disable native projection; public
 API and JSON contracts are unchanged. Windows is not a supported platform.
 
 The example files live in the repository's `examples/` directory and source
@@ -65,7 +65,7 @@ One JSON line per session, with `id`, `runtime`, `session_id`, `activity_time`,
 from different agents do not collide. Replace the whole document on re-import;
 history can branch or change, so this is not an append-only message index.
 Plain conversation includes error-only assistant messages in this recipe, but
-excludes injected/system context according to SessKit's conversation contract.
+excludes injected/system context according to SeshKit's conversation contract.
 This example does not implement a search engine, embeddings, or an upload.
 
 ## 2. Inspect native usage and outcomes
@@ -91,13 +91,13 @@ outcomes describe persisted history, not whether a process is currently running.
 Reconciled records and scoped summaries are available in code and on the CLI:
 
 ```bash
-sesskit usage pi:SESSION_ID
-sesskit usage pi:SESSION_ID --detail records --limit 100
-sesskit usage pi:SESSION_ID --message-id MESSAGE_ID
+seshkit usage pi:SESSION_ID
+seshkit usage pi:SESSION_ID --detail records --limit 100
+seshkit usage pi:SESSION_ID --message-id MESSAGE_ID
 ```
 
 ```python
-from sesskit import load_usage, summarize_usage, UsageSelection
+from seshkit import load_usage, summarize_usage, UsageSelection
 
 snapshot = load_usage(session)  # session dict from scan; state is
                                 # available/empty/unavailable/unsupported
@@ -113,27 +113,27 @@ value, read `data.summary.metrics.total_tokens.total_to_report` (or the same
 field under another metric): it selects `complete_total` when available,
 otherwise the defensible `known_total`. Always retain the adjacent `coverage`;
 a partial or conflicted value is not promoted to a complete scope total. The
-versioned `sesskit.usage/v1` payload is described by `schemas/usage.v1.json` (duplicated
-under `src/sesskit/schemas/`). The [native usage data design](NATIVE_USAGE_DATA_DESIGN.md)
-specifies the full reconciliation rules. SessKit supplies native data;
+versioned `seshkit.usage/v1` payload is described by `schemas/usage.v1.json` (duplicated
+under `src/seshkit/schemas/`). The [native usage data design](NATIVE_USAGE_DATA_DESIGN.md)
+specifies the full reconciliation rules. SeshKit supplies native data;
 evaluation and the meaning of an external task remain with the consumer.
 
 ## Historical timing and generation speed
 
 Source: [performance.py](../examples/performance.py). The current source exposes
-`load_performance(session)` and the `sesskit.performance/v1` schema in addition
+`load_performance(session)` and the `seshkit.performance/v1` schema in addition
 to the separate usage dataset. Both projections reuse the runtime adapter registry;
 the shared core contains no runtime-specific accounting or timing policy.
 
 ```bash
-sesskit performance pi:SESSION_ID
-sesskit performance pi:SESSION_ID --detail records --limit 100
-sesskit performance pi:SESSION_ID --message-id MESSAGE_ID
+seshkit performance pi:SESSION_ID
+seshkit performance pi:SESSION_ID --detail records --limit 100
+seshkit performance pi:SESSION_ID --message-id MESSAGE_ID
 python examples/performance.py --runtime pi --limit 3
 ```
 
 ```python
-from sesskit import load_performance, performance_summary
+from seshkit import load_performance, performance_summary
 
 snapshot = load_performance(session)
 report = performance_summary(snapshot)
@@ -166,7 +166,7 @@ usage/performance consumers reload snapshots to observe corrections.
 
 Source: [follow_session.py](../examples/follow_session.py).
 
-Copy the full native session id from `sesskit list --top 5 --compact`, then run:
+Copy the full native session id from `seshkit list --top 5 --compact`, then run:
 
 ```bash
 python examples/follow_session.py --runtime pi --session-id SESSION_ID --polls 3
@@ -205,7 +205,7 @@ export/report, 200 for exact-id follow); it does not promise an exhaustive archi
 If an id is not found, increase the limit or use `--include-missing-cwd` for
 sessions whose project no longer exists. Automation workspaces remain excluded.
 Search ingestion is full conversation text for discovered sessions; the existing
-`sesskit search` command itself searches titles and excerpts, not full history.
+`seshkit search` command itself searches titles and excerpts, not full history.
 
 These recipes use pipeline-oriented output: JSON/JSONL data on stdout, sanitized
 JSON diagnostics on stderr, exit 0 on success, 1 on read/unsupported failure,
@@ -215,15 +215,15 @@ The usage report retains per-session failure records and exits nonzero on any
 failure. Empty discovery is reported explicitly on stderr for streams and in the
 report's counts; it is not proof that no history exists outside the scan scope.
 Handled read failures are identified by type, without dumping private paths or
-native content. For the stable CLI envelope use `python -m sesskit` instead.
+native content. For the stable CLI envelope use `python -m seshkit` instead.
 
 ## Native CLI for search and export intake
 
 Use a pinned Rust build that advertises `read-history --view transcript`:
 
 ```sh
-sesskit list --fields runtime,id,cwd,title,mtime,history_path,first_user --compact
-sesskit read-history --runtime "$runtime" --id "$id" --path "$history_path" \
+seshkit list --fields runtime,id,cwd,title,mtime,history_path,first_user --compact
+seshkit read-history --runtime "$runtime" --id "$id" --path "$history_path" \
   --view transcript --limit-events 80 --compact
 ```
 
@@ -231,7 +231,7 @@ Use the explicit `first_user` excerpt when the first input matters, and keep
 an empty value distinct from the last-user preview. Direct transcripts use the
 selected native history even when it falls outside the discovery window. The
 cap bounds returned events, not bytes parsed. Consumers can use these reads
-without importing Python SessKit. Acceptance includes a clean installation
+without importing Python SeshKit. Acceptance includes a clean installation
 from the immutable source revision and the default application path, preserving
 first-prompt filtering and transcript ordering. Runtime inclusion can differ
 from the archived scanners; check membership separately from event coverage.
@@ -245,7 +245,7 @@ missing source ID or a plain transcript as proof of origin.
 ## Capability matrix
 
 The matrix below describes the archived Python interface. Query Rust
-`sesskit describe` for current capabilities: `history_follow` does not imply
+`seshkit describe` for current capabilities: `history_follow` does not imply
 public typed activity, message origin, or an incremental activity reader.
 
 Capabilities describe verified adapter support, not a guarantee that every
@@ -254,7 +254,7 @@ the runtime itself cannot provide it. Query your installed version rather than
 branching on runtime names:
 
 ```python
-from sesskit import get_adapter
+from seshkit import get_adapter
 
 capabilities = get_adapter("pi").capabilities
 if capabilities.incremental_reading:
@@ -262,7 +262,7 @@ if capabilities.incremental_reading:
     pass
 ```
 
-Current adapter declarations (also returned by `sesskit describe`):
+Current adapter declarations (also returned by `seshkit describe`):
 
 | Runtime id | Typed activity | Incremental | Structured questions | Native turn markers | Usage | Compaction |
 |---|---|---|---|---|---|---|
@@ -277,23 +277,23 @@ Current adapter declarations (also returned by `sesskit describe`):
 All seven adapters retain plain conversation and v1 transcript access. Only Kimi's
 typed adaptation remains deferred. None currently declares verified permission-record
 support. Native tool-result status, message origin, and relation capabilities are
-also available through `get_adapter(...).capabilities` / `sesskit describe`.
+also available through `get_adapter(...).capabilities` / `seshkit describe`.
 
 ## Choosing an interface
 
 - **Python:** use registry discovery, `load_session_conversation`, `load_activity`,
   and `open_activity_reader`. Do not call path-based parser internals.
-- **Other languages:** invoke `sesskit` as a subprocess, check both exit status and
+- **Other languages:** invoke `seshkit` as a subprocess, check both exit status and
   `ok`, and consume the published [schemas](../schemas/). `share` uses transcript
   v1, a compatibility projection that omits some richer Python fields, including
   usage and evidence. No equally rich, versioned typed JSON schema is promised.
-- **Verification:** `sesskit verify` checks internal consistency, not independent
+- **Verification:** `seshkit verify` checks internal consistency, not independent
   semantic correctness. Missing samples are unverified, not passes. Full
   contracts and reader limits are in [CONTRACT.md](CONTRACT.md).
 
 ## Tell us what you are building
 
-[Open an integration feedback issue](https://github.com/x0c/sesskit/issues/new?template=integration.yml)
+[Open an integration feedback issue](https://github.com/x0c/seshkit/issues/new?template=integration.yml)
 with the tool you are building, runtimes, desired output, and what blocked you.
 No account credentials or complete history are needed. A minimal synthetic or
 redacted sample is preferable; review it before posting in a public issue.
@@ -334,7 +334,7 @@ public APIs, schemas, or the published version:
 - [CASS](https://github.com/Dicklesworthstone/coding_agent_session_search) and
   [Langfuse](https://langfuse.com/resources/engineering/coding-agent-tracing)
   demonstrate search and analysis consumers; they do not establish our users'
-  intentions and their application features do not belong in SessKit.
+  intentions and their application features do not belong in SeshKit.
 - [pip install](https://pip.pypa.io/en/stable/cli/pip_install/) documents installing
   archive URLs; the pinned wheel path above is verified against release assets.
 - [GitHub issue forms](https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms)

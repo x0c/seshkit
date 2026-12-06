@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/x0c/sesskit/schemas/session.v1.json",
-  "title": "SessKit Session",
+  "$id": "https://github.com/x0c/seshkit/schemas/session.v1.json",
+  "title": "SeshKit Session",
   "type": "object",
   "required": [
     "runtime",

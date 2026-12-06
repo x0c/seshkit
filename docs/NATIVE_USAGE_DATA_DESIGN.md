@@ -1,6 +1,6 @@
 # Native usage data design
 
-Status: the public snapshot API, summaries, `sesskit usage` and dual-copy usage
+Status: the public snapshot API, summaries, `seshkit usage` and dual-copy usage
 schema are implemented (U1-U3), including the adapter and native-data calibration
 follow-ups in §2.5-§2.7. Earlier scaffold findings in §2.4 are historical, not a
 claim that the public API is still absent. Source-specific attribution and
@@ -14,7 +14,7 @@ used to imply that its compatibility usage projection supports Kimi.
 
 ## 1. Purpose and boundary
 
-SessKit supplies useful, trustworthy native session data. It does **not** run
+SeshKit supplies useful, trustworthy native session data. It does **not** run
 agent evaluations, define benchmark tasks, judge correctness, or calculate
 success scores. Consumers must not need a second native-history parser to
 obtain model usage and its association with messages, turns, and sessions.
@@ -43,7 +43,7 @@ turns or sessions; its consumer selects the relevant native identities.
 
 General evidence rules remain in the shared
 [recorded usage guide](~/.config/agentsync/docs/AGENT_SESSION_INTEGRATION_GUIDE.md#recorded-usage-and-estimates).
-This document owns SessKit's detailed mapping and proposed interfaces.
+This document owns SeshKit's detailed mapping and proposed interfaces.
 
 ## 2. Research and current baseline
 
@@ -78,7 +78,7 @@ was inspected from a shallow clone outside the workspace:
 Reuse the adapter-local mapping, correlation and adversarial fixture patterns.
 Do **not** copy implementation, pricing lookup, zero-record omission, fallback
 model guesses, counter clamping, or a report policy that discards conflicting
-native aggregates. SessKit preserves evidence rather than choosing display
+native aggregates. SeshKit preserves evidence rather than choosing display
 convenience over data fidelity. No source code was copied for this design.
 
 [Langfuse usage tracking][L1] separates ingested usage/cost from inference and
@@ -88,9 +88,9 @@ aggregation, not its service, evaluation features, tokenizer or price inference.
 cache and reasoning subsets. Reuse that arithmetic vocabulary, not the telemetry
 schema or dependency; the cited attributes are still marked Development.
 
-### 2.3 SessKit gaps demonstrated by source and local history
+### 2.3 SeshKit gaps demonstrated by source and local history
 
-Current `Usage` (`src/sesskit/models.py`) stores native scalar fields and evidence
+Current `Usage` (`src/seshkit/models.py`) stores native scalar fields and evidence
 on activity events. `examples/usage_and_outcomes.py` intentionally does not sum
 them. This is a useful compatibility view, not an additive accounting dataset.
 
@@ -123,7 +123,7 @@ probes or live agent executions.
 
 ### 2.4 Internal collector checkpoint: not accepted U1
 
-`46d9a2e` added `src/sesskit/usage.py` and synthetic collector tests. Source
+`46d9a2e` added `src/seshkit/usage.py` and synthetic collector tests. Source
 inspection and executable synthetic probes establish the limits below; these
 are implementation gaps against the design, not changes to native-runtime
 semantics. The existing parser outcome/v1 behavior was not reaccepted here.
@@ -222,7 +222,7 @@ formula error — no global re-mapping. Per §4.2 the summary reports
 cost) still completes from the rollup. `input_uncached` residuals stay
 `partial` with unattributed hook spend rather than conflicting. The seg4
 mechanism (post-upgrade/resume undercount in the writer's counters) is a
-native-data question, not something SessKit may paper over by estimating.
+native-data question, not something SeshKit may paper over by estimating.
 
 ### 2.7 Adapter-routed loads and session-qualified identity (2026-10-31)
 
@@ -493,7 +493,7 @@ whole-scope completeness claim. A readable source with no recorded usage reports
   added to those details, nor labeled a self-only total without disaggregation.
   Unproven overlap leaves the combined result incomplete.
 - Consumers can select native turn/call/session ids to represent an external
-  task. SessKit does not create, infer or store the consumer's task, benchmark,
+  task. SeshKit does not create, infer or store the consumer's task, benchmark,
   attempt, completion criterion or score.
 
 Synthetic acceptance examples (not values from local histories):
@@ -583,24 +583,24 @@ capability and session-specific coverage remain separate.
 ### 6.2 Versioned CLI data
 
 Add `schemas/usage.v1.json` and its identical packaged copy for a new
-`sesskit.usage/v1` payload. Keep the existing CLI envelope and transcript v1
+`seshkit.usage/v1` payload. Keep the existing CLI envelope and transcript v1
 schema unchanged; the envelope version and dataset version are different things.
 Publish the schema in wheel and source artifacts when implementation ships.
 
 Proposed read-only command:
 
 ```text
-sesskit usage SESSION_REF
-sesskit usage SESSION_REF --detail records --limit 100
-sesskit usage SESSION_REF --detail observations --limit 100
-sesskit usage SESSION_REF --detail messages --limit 100
-sesskit usage SESSION_REF --view active-branch
-sesskit usage SESSION_REF --turn-id TURN_ID
-sesskit usage SESSION_REF --message-id MESSAGE_ID
-sesskit usage SESSION_REF --model MODEL [--model MODEL...]
+seshkit usage SESSION_REF
+seshkit usage SESSION_REF --detail records --limit 100
+seshkit usage SESSION_REF --detail observations --limit 100
+seshkit usage SESSION_REF --detail messages --limit 100
+seshkit usage SESSION_REF --view active-branch
+seshkit usage SESSION_REF --turn-id TURN_ID
+seshkit usage SESSION_REF --message-id MESSAGE_ID
+seshkit usage SESSION_REF --model MODEL [--model MODEL...]
 ```
 
-Implemented: `--detail messages` plus `--model` (see `src/sesskit/cli.py`
+Implemented: `--detail messages` plus `--model` (see `src/seshkit/cli.py`
 `cmd_usage`, `--model` at `action="append"`; verified live: top-level `models`
 is `string[]`, `selectors.models` is `string[]`, `detail.scope.models` is
 `string[]`, `detail.kind` is `"messages"`).
@@ -724,7 +724,7 @@ ids in different sessions, source-field identity across batch/page boundaries,
 coarse counters without fine-grained ids, and step-versus-turn distinction.
 
 Verification must use an independent native-data oracle, not just agreement
-between SessKit's snapshot and reader sharing the same bug. Compare exact native
+between SeshKit's snapshot and reader sharing the same bug. Compare exact native
 sessions and metrics, plus fixtures derived from documented shapes. After parser
 or wiring changes follow [CONTRACT.md](CONTRACT.md#verification-mandatory-when-changing-parsers-or-load-wiring):
 all affected supported runtimes, success and reproducible abnormal paths,

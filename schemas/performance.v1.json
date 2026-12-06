@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/x0c/sesskit/schemas/performance.v1.json",
-  "title": "SessKit Performance Snapshot (sesskit.performance/v1)",
+  "$id": "https://github.com/x0c/seshkit/schemas/performance.v1.json",
+  "title": "SeshKit Performance Snapshot (seshkit.performance/v1)",
   "description": "Read-only timing/rate observations over preserved native history for one session: a bounded summary plus optional paged records. Rates are derived only from explicitly authorized native numerator/interval pairs; missing stays missing and invalid never becomes zero speed. Never native message content, paths, credentials or raw payloads.",
   "type": "object",
   "required": ["schema", "runtime", "state", "history_view", "watermark", "entries_read", "summary"],
   "properties": {
     "schema": {
-      "const": "sesskit.performance/v1",
+      "const": "seshkit.performance/v1",
       "description": "Dataset version; the CLI envelope version is separate"
     },
     "session_ref": { "type": ["string", "null"] },

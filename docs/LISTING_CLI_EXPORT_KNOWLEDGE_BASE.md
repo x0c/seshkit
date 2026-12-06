@@ -18,7 +18,7 @@
 
 ## §1 Business background and core concepts
 
-This domain is the user-facing surface of SessKit: session discovery output
+This domain is the user-facing surface of SeshKit: session discovery output
 (`list`, `search`), single-session reads (`show`, `skills`), bulk and share exports
 (`export`, `share`), and command introspection (`describe`). Those snapshot
 commands print one JSON envelope (`ok`, `data`, `error`, `meta`). The additive
@@ -100,7 +100,7 @@ For source builds with `read-history`, a local caller that already holds a
 trusted native history locator can run:
 
 ```sh
-sesskit read-history --runtime "$runtime" --id "$id" --path "$history_path" --compact
+seshkit read-history --runtime "$runtime" --id "$id" --path "$history_path" --compact
 ```
 
 The standard envelope carries the ordered plain conversation in
@@ -176,38 +176,38 @@ structured error rather than a bypass.
 
 | Directory (relative to project root) | Contents | Key classes / file count |
 |------|------|--------|
-| `src/sesskit/cli.py` | Snapshot handlers and shared command registration/dispatch | `cmd_list()`, `cmd_search()`, `cmd_show()`, `cmd_export()`, `cmd_share()`, `cmd_describe()`, `resolve_ref()`, `build_parser()`, `dispatch()`, `main()` |
-| `src/sesskit/lifecycle.py` | Latest-release discovery, installation ownership, forward-only upgrade and version readback | `discover_latest_release()`, `detect_installation()`, `upgrade()`, `UpgradeError` |
-| `src/sesskit/lifecycle_cli.py` | Offline version and upgrade snapshot handlers | `cmd_version()`, `cmd_upgrade()` |
-| `src/sesskit/streaming_cli.py` | JSONL observer, input framing and observation budgets | `cmd_stream()`, `StreamCommand.run()`, `print_stream_error()` |
-| `src/sesskit/streaming.py` | Message-stream records and live/history reconciliation | `open_message_stream()`, `MessageStream` |
-| `src/sesskit/envelope.py` | Snapshot envelope constructors and exit codes | `ok()`, `err()`, `print_envelope()`, `ApiError`, `API_VERSION`, `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`, `EXIT_NOT_FOUND`, `EXIT_AMBIGUOUS` |
-| `src/sesskit/registry.py` | Scan fan-out backing list and search | `ParserRegistry.scan_all()`, `default_registry()` |
-| `src/sesskit/titles.py` | Excerpt clipping and title helpers used by list payloads | Excerpt limit, `_title_line()`, handoff-digest helpers, completion-id helpers |
-| `src/sesskit/paths.py` | Write-safety helpers for export and share | `assert_not_history_path()`, `atomic_write_json()`, `realpath_or_abs()` |
-| `src/sesskit/cache.py` | File signatures and no-op cache defaults | `file_signature()`, `NullSessionCache`, `get_cache()`, `set_cache()` |
+| `src/seshkit/cli.py` | Snapshot handlers and shared command registration/dispatch | `cmd_list()`, `cmd_search()`, `cmd_show()`, `cmd_export()`, `cmd_share()`, `cmd_describe()`, `resolve_ref()`, `build_parser()`, `dispatch()`, `main()` |
+| `src/seshkit/lifecycle.py` | Latest-release discovery, installation ownership, forward-only upgrade and version readback | `discover_latest_release()`, `detect_installation()`, `upgrade()`, `UpgradeError` |
+| `src/seshkit/lifecycle_cli.py` | Offline version and upgrade snapshot handlers | `cmd_version()`, `cmd_upgrade()` |
+| `src/seshkit/streaming_cli.py` | JSONL observer, input framing and observation budgets | `cmd_stream()`, `StreamCommand.run()`, `print_stream_error()` |
+| `src/seshkit/streaming.py` | Message-stream records and live/history reconciliation | `open_message_stream()`, `MessageStream` |
+| `src/seshkit/envelope.py` | Snapshot envelope constructors and exit codes | `ok()`, `err()`, `print_envelope()`, `ApiError`, `API_VERSION`, `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`, `EXIT_NOT_FOUND`, `EXIT_AMBIGUOUS` |
+| `src/seshkit/registry.py` | Scan fan-out backing list and search | `ParserRegistry.scan_all()`, `default_registry()` |
+| `src/seshkit/titles.py` | Excerpt clipping and title helpers used by list payloads | Excerpt limit, `_title_line()`, handoff-digest helpers, completion-id helpers |
+| `src/seshkit/paths.py` | Write-safety helpers for export and share | `assert_not_history_path()`, `atomic_write_json()`, `realpath_or_abs()` |
+| `src/seshkit/cache.py` | File signatures and no-op cache defaults | `file_signature()`, `NullSessionCache`, `get_cache()`, `set_cache()` |
 
 ## §3 This domain's code entry index
 
 | Scenario | Entry | Class/method/config | Notes |
 |---|---|---|---|
-| List recent sessions | `src/sesskit/cli.py` | `cmd_list()` | Scan map plus merge, sort, top-N trim, field projection |
-| Search by keywords | `src/sesskit/cli.py` | `cmd_search()` | `_score_quick_match()` plus `_find_snippet()` over titles and excerpts |
-| Show one conversation | `src/sesskit/cli.py` | `cmd_show()` | `resolve_ref()` then `_load_messages()` through the session-dict adapter |
-| Resolve id or prefix | `src/sesskit/cli.py` | `resolve_ref()`, `_match_sessions()` | Not-found versus ambiguous reported distinctly with next-command hints |
-| Bulk export by time | `src/sesskit/cli.py` | `cmd_export()`, `_parse_time_bound()` | Time-bound parsing plus per-session plain loads |
-| Build and write share payload | `src/sesskit/cli.py` | `build_share_payload()`, `write_share_envelope()`, `cmd_share()` | Rich events plus metadata; atomic write with protected-path checks |
-| Stage share in cache | `src/sesskit/cli.py` | `share_cache_path()`, `export_share_to_cache()` | Repeatable cache location under the product cache dir |
-| Observe one session's message updates | `src/sesskit/streaming_cli.py` | `cmd_stream()`, `StreamCommand.run()` | JSONL, read-only, bounded by default; unavailable native feed degrades to history |
-| Print command help as data | `src/sesskit/cli.py` | `cmd_describe()`, `_describe_command()` | Version plus read/write risk; unknown names route back to describe hints |
-| Read the installed package version | `src/sesskit/cli.py`, `src/sesskit/lifecycle_cli.py` | root version action, `cmd_version()` | Plain `--version` / `-V`, or snapshot `version`; no registry/network |
-| Check or upgrade the installed package | `src/sesskit/lifecycle.py`, `src/sesskit/lifecycle_cli.py` | `upgrade()`, `cmd_upgrade()` | Dry-run first; forward-only pip ownership, no history writes |
-| Dispatch argv | `src/sesskit/cli.py` | `build_parser()`, `dispatch()`, `main()` | JSON argument parser plus subcommand routing |
-| Build success or error envelopes | `src/sesskit/envelope.py` | `ok()`, `err()`, `print_envelope()` | Single envelope shape with version meta |
-| Refresh one hot session | `src/sesskit/registry.py` | `refresh_session()` | Same builder and memo as the next scan; no list filters or liveness |
-| Trim and resolve titles | `src/sesskit/cli.py` | `_trim()`, `_resolve_title()`, `_apply_fields()`, `_apply_top()` | Bounded display helpers shared by list and search |
-| Guard output paths | `src/sesskit/paths.py` | `assert_not_history_path()`, `atomic_write_json()` | Realpath comparison against protected history paths; temp-plus-replace writes |
-| Sign file changes | `src/sesskit/cache.py` | `file_signature()` | Device plus inode plus size plus mtime-ns for cache keys |
+| List recent sessions | `src/seshkit/cli.py` | `cmd_list()` | Scan map plus merge, sort, top-N trim, field projection |
+| Search by keywords | `src/seshkit/cli.py` | `cmd_search()` | `_score_quick_match()` plus `_find_snippet()` over titles and excerpts |
+| Show one conversation | `src/seshkit/cli.py` | `cmd_show()` | `resolve_ref()` then `_load_messages()` through the session-dict adapter |
+| Resolve id or prefix | `src/seshkit/cli.py` | `resolve_ref()`, `_match_sessions()` | Not-found versus ambiguous reported distinctly with next-command hints |
+| Bulk export by time | `src/seshkit/cli.py` | `cmd_export()`, `_parse_time_bound()` | Time-bound parsing plus per-session plain loads |
+| Build and write share payload | `src/seshkit/cli.py` | `build_share_payload()`, `write_share_envelope()`, `cmd_share()` | Rich events plus metadata; atomic write with protected-path checks |
+| Stage share in cache | `src/seshkit/cli.py` | `share_cache_path()`, `export_share_to_cache()` | Repeatable cache location under the product cache dir |
+| Observe one session's message updates | `src/seshkit/streaming_cli.py` | `cmd_stream()`, `StreamCommand.run()` | JSONL, read-only, bounded by default; unavailable native feed degrades to history |
+| Print command help as data | `src/seshkit/cli.py` | `cmd_describe()`, `_describe_command()` | Version plus read/write risk; unknown names route back to describe hints |
+| Read the installed package version | `src/seshkit/cli.py`, `src/seshkit/lifecycle_cli.py` | root version action, `cmd_version()` | Plain `--version` / `-V`, or snapshot `version`; no registry/network |
+| Check or upgrade the installed package | `src/seshkit/lifecycle.py`, `src/seshkit/lifecycle_cli.py` | `upgrade()`, `cmd_upgrade()` | Dry-run first; forward-only pip ownership, no history writes |
+| Dispatch argv | `src/seshkit/cli.py` | `build_parser()`, `dispatch()`, `main()` | JSON argument parser plus subcommand routing |
+| Build success or error envelopes | `src/seshkit/envelope.py` | `ok()`, `err()`, `print_envelope()` | Single envelope shape with version meta |
+| Refresh one hot session | `src/seshkit/registry.py` | `refresh_session()` | Same builder and memo as the next scan; no list filters or liveness |
+| Trim and resolve titles | `src/seshkit/cli.py` | `_trim()`, `_resolve_title()`, `_apply_fields()`, `_apply_top()` | Bounded display helpers shared by list and search |
+| Guard output paths | `src/seshkit/paths.py` | `assert_not_history_path()`, `atomic_write_json()` | Realpath comparison against protected history paths; temp-plus-replace writes |
+| Sign file changes | `src/seshkit/cache.py` | `file_signature()` | Device plus inode plus size plus mtime-ns for cache keys |
 
 ## §4 This domain's table and field entry index
 
@@ -216,18 +216,18 @@ envelope fields that callers filter, clip, or match on.
 
 | Table/field | Entity/Mapper | Business meaning | Change notes |
 |---|---|---|---|
-| Envelope `ok` / `data` / `error` / `meta` | `src/sesskit/envelope.py` envelope | Snapshot-command output contract | Preserve existing success/failure envelopes; do not apply this wrapper to `stream` |
-| Stream `schema` / `type` / `generation` / `mode` | `src/sesskit/streaming.py` records | Independently parseable `sesskit.message-stream/v1` observations | Whole-value upsert/reset semantics; errors also use end records; see the dedicated guide |
-| Envelope `error.code` / `message` / `hint` / `next_commands` | `src/sesskit/envelope.py` error object | Machine code plus human guidance plus follow-ups | Keep hints actionable with exact next commands |
-| Envelope `meta.version` / `meta.tool_version` | `src/sesskit/envelope.py` envelope metadata | Envelope schema version versus installed package version | Additive fields; never use schema version as the tool version |
-| `session_payload()` projection | `src/sesskit/cli.py` session shaping | Field-selected session view | Projection never changes scan or filter semantics |
-| `first_user_msg` / `last_user_msg` / `last_agent_msg` | `src/sesskit/titles.py` excerpt pipeline | Bounded 300-character previews | Handoff digests extracted before clipping; error text may fill agent excerpts on abnormal ends |
+| Envelope `ok` / `data` / `error` / `meta` | `src/seshkit/envelope.py` envelope | Snapshot-command output contract | Preserve existing success/failure envelopes; do not apply this wrapper to `stream` |
+| Stream `schema` / `type` / `generation` / `mode` | `src/seshkit/streaming.py` records | Independently parseable `seshkit.message-stream/v1` observations | Whole-value upsert/reset semantics; errors also use end records; see the dedicated guide |
+| Envelope `error.code` / `message` / `hint` / `next_commands` | `src/seshkit/envelope.py` error object | Machine code plus human guidance plus follow-ups | Keep hints actionable with exact next commands |
+| Envelope `meta.version` / `meta.tool_version` | `src/seshkit/envelope.py` envelope metadata | Envelope schema version versus installed package version | Additive fields; never use schema version as the tool version |
+| `session_payload()` projection | `src/seshkit/cli.py` session shaping | Field-selected session view | Projection never changes scan or filter semantics |
+| `first_user_msg` / `last_user_msg` / `last_agent_msg` | `src/seshkit/titles.py` excerpt pipeline | Bounded 300-character previews | Handoff digests extracted before clipping; error text may fill agent excerpts on abnormal ends |
 | `native_title` / `fallback_title` | Parser session builders plus title helpers | Authoritative versus derived titles | Native preferred; fallback derives from first meaningful user text |
-| `status_tag` | `src/sesskit/titles.py` status mapping | History-tail outcome for lists | Bounded-window inference only; excerpt backfill must not widen it |
+| `status_tag` | `src/seshkit/titles.py` status mapping | History-tail outcome for lists | Bounded-window inference only; excerpt backfill must not widen it |
 | `completion_id` | Completion helpers in scanners and titles | Stable terminal-round marker | Empty unless terminal; used for completion dedup by consumers |
 | `live` / `pid` | Scanner liveness marking | Process-holding signal | Independent from history outcome; never merged into one flag |
 | `include_missing_cwd` | Scanner flag plus `_include_missing_cwd()` | Archive versus resume listing mode | Default drops missing directories; archive flows opt in explicitly |
-| Time bounds `--since` / `--until` | `src/sesskit/cli.py` export parsing | Bulk export window | Parse failures produce usage errors, not silent full exports |
+| Time bounds `--since` / `--until` | `src/seshkit/cli.py` export parsing | Bulk export window | Parse failures produce usage errors, not silent full exports |
 
 ## §5 This domain's flow / component / job / MQ entry index
 
@@ -237,12 +237,12 @@ flow are documented in the message streaming guide.
 
 | Type | Id | Code entry | When used |
 |---|---|---|---|
-| Read | Scan map | `src/sesskit/cli.py` `_scan_map()` | Shared scan behind list, search, show resolution, and export selection |
-| Read | Reference resolution | `src/sesskit/cli.py` `resolve_ref()` | Every single-session command; ambiguity lists candidates with follow-up commands |
-| Read | Message load | `src/sesskit/cli.py` `_load_messages()` | Show, export, and share reads; missing history raises into an error envelope |
-| Write | Atomic JSON write | `src/sesskit/paths.py` `atomic_write_json()` | Export and share outputs; same-directory temp file plus `os.replace` plus fsync |
-| Write | History-overwrite guard | `src/sesskit/paths.py` `assert_not_history_path()` | Every export and share write; compares realpaths including symlinks |
-| Write | Share cache staging | `src/sesskit/cli.py` `export_share_to_cache()` | Repeatable share documents without touching history paths |
+| Read | Scan map | `src/seshkit/cli.py` `_scan_map()` | Shared scan behind list, search, show resolution, and export selection |
+| Read | Reference resolution | `src/seshkit/cli.py` `resolve_ref()` | Every single-session command; ambiguity lists candidates with follow-up commands |
+| Read | Message load | `src/seshkit/cli.py` `_load_messages()` | Show, export, and share reads; missing history raises into an error envelope |
+| Write | Atomic JSON write | `src/seshkit/paths.py` `atomic_write_json()` | Export and share outputs; same-directory temp file plus `os.replace` plus fsync |
+| Write | History-overwrite guard | `src/seshkit/paths.py` `assert_not_history_path()` | Every export and share write; compares realpaths including symlinks |
+| Write | Share cache staging | `src/seshkit/cli.py` `export_share_to_cache()` | Repeatable share documents without touching history paths |
 | Validation | Smoke commands | `tests/test_cli_smoke.py` | Envelope, exit-code, and help coverage for the command surface |
 
 ## §6 Core business rules and hidden constraints
@@ -257,28 +257,28 @@ flow are documented in the message streaming guide.
 - 【Disambiguation】Resume listing versus archive search: resume drops missing directories for restorability; archive includes them for completeness. The flag selects the mode; ephemeral filtering applies in both.
 - 【Disambiguation】Plain show versus rich share: show returns chat-readable user and assistant turns; share returns rich transcript events plus metadata for portability. They are not interchangeable inputs to the same consumer.
 - 【Naming alignment】Command verbs (`list`, `search`, `show`, `export`, `share`, `describe`) are the canonical surface; internal function names (`cmd_list`, `resolve_ref`, `session_payload`) appear only in entry indexes.
-- 【Low confidence】Search ranking weights are heuristic (title plus snippet scoring without a relevance model); new wrapper styles may need scoring retunes after live sampling (evidence: `src/sesskit/cli.py` scoring helpers; pending: ranked-query evaluation).
-- - 【Ruling】[2026-09-29] User confirmed SessKit stays a standalone surface with no downstream-host coupling: command behavior, envelope text, hints, and follow-up commands must not name downstream products, host paths, or host-owned flows. Prior hints and docs referenced a specific downstream surface by name; that coupling is the removal target. Future CLI work must keep host integration outside this repo unless the user explicitly reverses this decision.
+- 【Low confidence】Search ranking weights are heuristic (title plus snippet scoring without a relevance model); new wrapper styles may need scoring retunes after live sampling (evidence: `src/seshkit/cli.py` scoring helpers; pending: ranked-query evaluation).
+- - 【Ruling】[2026-09-29] User confirmed SeshKit stays a standalone surface with no downstream-host coupling: command behavior, envelope text, hints, and follow-up commands must not name downstream products, host paths, or host-owned flows. Prior hints and docs referenced a specific downstream surface by name; that coupling is the removal target. Future CLI work must keep host integration outside this repo unless the user explicitly reverses this decision.
 
 ## §7 Common easy-to-miss conditions and validation paths
 
 - After changing snapshot commands: run `python3 -m pytest tests/test_cli_smoke.py -q` and confirm envelope shapes plus exit codes hold.
-- After changing version/upgrade behavior: run `python3 -m pytest tests/test_lifecycle.py tests/test_cli_smoke.py -q`; then run `sesskit upgrade --dry-run` in a disposable pip-managed venv. Confirm no pip invocation in dry-run, forward-only status, absolute Python argv, structured foreign-owner failures, and post-upgrade metadata readback. Never test through a real Homebrew installation or native history path.
+- After changing version/upgrade behavior: run `python3 -m pytest tests/test_lifecycle.py tests/test_cli_smoke.py -q`; then run `seshkit upgrade --dry-run` in a disposable pip-managed venv. Confirm no pip invocation in dry-run, forward-only status, absolute Python argv, structured foreign-owner failures, and post-upgrade metadata readback. Never test through a real Homebrew installation or native history path.
 - After changing `stream`: run `python3 -m pytest tests/test_message_stream.py -ra`; verify independently parseable data/error-end lines, automatic degradation, restored-source recovery and observation budgets. Do not wrap its output in a snapshot envelope.
-- After changing list or search: run `sesskit list --top 5 --compact` and `sesskit search refactor --top 3`, then confirm one JSON envelope per command with bounded excerpts and ranked snippets.
-- After changing show: run `sesskit show <session-id-or-prefix> --full` for a known session plus one unknown id, and confirm the known session prints messages while the unknown id returns a not-found envelope (exit 3) and a prefix collision returns an ambiguous envelope (exit 5).
-- After changing export or share: run `sesskit export --since 7d --out /tmp/sesskit-verify.json` and `sesskit share <session-id> --out /tmp/sesskit-share.json`, then confirm both outputs parse as JSON envelopes and neither output path can be a history path (guard refuses with a clear error).
+- After changing list or search: run `seshkit list --top 5 --compact` and `seshkit search refactor --top 3`, then confirm one JSON envelope per command with bounded excerpts and ranked snippets.
+- After changing show: run `seshkit show <session-id-or-prefix> --full` for a known session plus one unknown id, and confirm the known session prints messages while the unknown id returns a not-found envelope (exit 3) and a prefix collision returns an ambiguous envelope (exit 5).
+- After changing export or share: run `seshkit export --since 7d --out /tmp/seshkit-verify.json` and `seshkit share <session-id> --out /tmp/seshkit-share.json`, then confirm both outputs parse as JSON envelopes and neither output path can be a history path (guard refuses with a clear error).
 - After changing excerpt or title behavior: run `python3 -m pytest tests/test_excerpt_clip.py tests/test_claude_excerpt_backfill.py tests/test_ephemeral_workspace.py -q` and confirm handoff digests, backfill rules, and ephemeral drops still hold.
 - Note: command checks above use temp outputs only; never write validation outputs onto history paths, and remove temp verification files when finished.
 
 ## §7.5 Immutable-history list metadata cache (2026-12-05)
 
-Historical session rollouts and SQLite records are append-only while active and immutable once finished (shared ruling: `~/.config/agentsync/docs/MAC_PERFORMANCE_GOVERNANCE_GUIDE.md`). `crates/sesskit-core/src/parsers/cache.rs` (`SessionMetaCache`) persists parsed raw `SessionInfo` rows in a single WAL SQLite database (`~/.cache/sesskit/session-list-v1.sqlite`, ~11 MB for 6,266 sessions) keyed by `(runtime, cache_key, count_loops)` and validated by deterministic `(stamp_a, stamp_b)` stamps:
+Historical session rollouts and SQLite records are append-only while active and immutable once finished (shared ruling: `~/.config/agentsync/docs/MAC_PERFORMANCE_GOVERNANCE_GUIDE.md`). `crates/seshkit-core/src/parsers/cache.rs` (`SessionMetaCache`) persists parsed raw `SessionInfo` rows in a single WAL SQLite database (`~/.cache/seshkit/session-list-v1.sqlite`, ~11 MB for 6,266 sessions) keyed by `(runtime, cache_key, count_loops)` and validated by deterministic `(stamp_a, stamp_b)` stamps:
 
 - **Covered runtimes**: `codex` & `pi` (`mtime_bits`, `size_bytes`), `cursor` (FNV-1a hash of `meta.json`/`store.db`/`prompt_history.json` mtimes + combined size; caches both metadata-only and `loop_count` passes), `opencode` (`scan_v1_db` and `scan_v2_db` keyed by `db#v1|v2#id` with `time_updated` + `(title, cwd)` hash, bypassing cache for sessions updated within the last 10s so active turns always read live SQLite), and `antigravity` (`mtime_bits`, `size_bytes` with batch `conversation_summaries.db` title overlay).
-- **Live-only overlays & isolation**: `finalize_session()` always applies live `--include-missing-cwd`, `display_time`, `cwd_display`, and external title indexes (`session_index.jsonl` / `conversation_summaries.db`) on cache hits. Empty/subagent files are negative-cached (`is_empty = 1`). `SESSKIT_CACHE=0|false` disables caching; custom `--home <dir>` isolates the DB to `<dir>/.cache/sesskit/session-list-v1.sqlite`.
+- **Live-only overlays & isolation**: `finalize_session()` always applies live `--include-missing-cwd`, `display_time`, `cwd_display`, and external title indexes (`session_index.jsonl` / `conversation_summaries.db`) on cache hits. Empty/subagent files are negative-cached (`is_empty = 1`). `SESHKIT_CACHE=0|false` disables caching; custom `--home <dir>` isolates the DB to `<dir>/.cache/seshkit/session-list-v1.sqlite`.
 - **Bounded cold-scan concurrency**: `codex`, `cursor`, `pi`, and `antigravity` cap `rayon` batch width to `workers.clamp(1, 4)` to prevent multi-hundred-MB RSS spikes on cold scans.
-- **Measured `--limit 1024 --include-missing-cwd` (2026-12-05)**: `codex` 22.82s → **0.07s** (17.9 MB), `opencode` 13.43s → **0.07s** (19.5 MB), `cursor` 15.56s → **0.36s** (12.7 MB), `pi` 3.31s → **0.09s** (14.8 MB), `antigravity` 2.88s → **0.06s** (9.7 MB); all 7 runtimes combined **0.18s / 42.7 MB RSS**, with 0 field diffs against `SESSKIT_CACHE=0`.
+- **Measured `--limit 1024 --include-missing-cwd` (2026-12-05)**: `codex` 22.82s → **0.07s** (17.9 MB), `opencode` 13.43s → **0.07s** (19.5 MB), `cursor` 15.56s → **0.36s** (12.7 MB), `pi` 3.31s → **0.09s** (14.8 MB), `antigravity` 2.88s → **0.06s** (9.7 MB); all 7 runtimes combined **0.18s / 42.7 MB RSS**, with 0 field diffs against `SESHKIT_CACHE=0`.
 
 ## §8 Related docs
 

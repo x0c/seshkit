@@ -1,14 +1,14 @@
 # Agent output streaming knowledge base
 
-Research checked 2026-11-02–03. Scope: whether SessKit can read agent output as it
+Research checked 2026-11-02–03. Scope: whether SeshKit can read agent output as it
 is produced, including sessions launched elsewhere. The historical study below
 is evidence, not an implementation claim.
 
 ## Delivery requirement
 
 Owner requirement (2026-11-03): third-party programs must be able to display agent
-messages incrementally through SessKit. Implementation is now authorized, replacing
-the earlier research-only boundary for this outcome. SessKit owns normalized message
+messages incrementally through SeshKit. Implementation is now authorized, replacing
+the earlier research-only boundary for this outcome. SeshKit owns normalized message
 observations; consumers own presentation and execution owners keep process control.
 
 Reuse native session/message identities and existing history interpretation. Expose
@@ -36,7 +36,7 @@ for every independently running terminal agent.** Shared-server subscriptions an
 launcher/host-provided event feeds are different integration paths. Observation
 does not inherently require owning execution.
 
-Existing SessKit readers follow persisted records for Claude, Codex, OpenCode,
+Existing SeshKit readers follow persisted records for Claude, Codex, OpenCode,
 Cursor and Pi. Kimi currently has snapshot parsing/refresh, not an incremental
 activity reader. None of those declarations promises access to text fragments
 before the native writer persists them. Incremental usage accounting (U4) remains
@@ -44,7 +44,7 @@ a separate, unimplemented capability.
 
 Reusable ownership, granularity, detach and replay distinctions live in the
 [shared session-integration guide](~/.config/agentsync/docs/AGENT_SESSION_INTEGRATION_GUIDE.md#live-output-observation-and-history-following).
-This document owns SessKit mappings, dated native evidence and proposed next checks.
+This document owns SeshKit mappings, dated native evidence and proposed next checks.
 
 ## Evidence levels
 
@@ -151,7 +151,7 @@ in print mode. [R1]
 
 Private reports, source clones, shape-only evidence, correction/acceptance records
 and exact native locators are retained at
-`~/.config/sesskit/development/streaming-research-20261102-6dda6090/`.
+`~/.config/seshkit/development/streaming-research-20261102-6dda6090/`.
 Do not publish those native stores or conversation payloads. This knowledge base
 contains only sanitized findings.
 
@@ -167,7 +167,7 @@ contains only sanitized findings.
    check credentials, identity, replay/gap handling and detach-only behavior.
 3. **Host-provided feeds:** verify Claude/Cursor partial-output flags and Pi
    SDK/extension events when the existing execution owner exposes them. Do not
-   create another launcher/parser hierarchy in SessKit or retrofit a private
+   create another launcher/parser hierarchy in SeshKit or retrofit a private
    running process by silently restarting it.
 4. These transport experiments remain distinct from the subsequently authorized
    host-provided observation API. The current message stream uses existing

@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/x0c/sesskit/schemas/transcript.v1.json",
-  "title": "SessKit Transcript Event",
+  "$id": "https://github.com/x0c/seshkit/schemas/transcript.v1.json",
+  "title": "SeshKit Transcript Event",
   "type": "object",
   "required": ["type", "seq"],
   "properties": {
     "schema_note": {
-      "description": "Envelope field schema is sesskit.transcript/v1 (hosts may accept additional legacy identifiers)"
+      "description": "Envelope field schema is seshkit.transcript/v1 (hosts may accept additional legacy identifiers)"
     },
     "type": {
       "type": "string",

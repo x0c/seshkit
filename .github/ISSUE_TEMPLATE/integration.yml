@@ -1,11 +1,11 @@
 name: Integration feedback
-description: Tell us what you are building with SessKit and what blocked you.
+description: Tell us what you are building with SeshKit and what blocked you.
 title: "[Integration] "
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for trying SessKit. This is a public issue: do not attach credentials,
+        Thanks for trying SeshKit. This is a public issue: do not attach credentials,
         private code, full transcripts, or unreviewed logs. Synthetic or redacted
         examples are welcome. We do not need your complete session history.
   - type: textarea
@@ -20,7 +20,7 @@ body:
     id: versions
     attributes:
       label: Versions and platform
-      description: SessKit version, runtime names/versions, and operating system.
+      description: SeshKit version, runtime names/versions, and operating system.
     validations:
       required: true
   - type: textarea

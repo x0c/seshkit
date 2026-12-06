@@ -1,0 +1,16 @@
+[package]
+name = "seshkit-core"
+version = "0.3.21"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+description = "Pure-Rust core library for reading, parsing, and analyzing local coding-agent sessions"
+repository = "https://github.com/x0c/seshkit"
+
+[dependencies]
+memchr = "2"
+rayon = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
+time = { version = "0.3", features = ["parsing", "formatting", "local-offset"] }

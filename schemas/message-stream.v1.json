@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/x0c/sesskit/schemas/message-stream.v1.json",
-  "title": "SessKit message stream observation v1",
+  "$id": "https://github.com/x0c/seshkit/schemas/message-stream.v1.json",
+  "title": "SeshKit message stream observation v1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -25,7 +25,7 @@
   ],
   "properties": {
     "schema": {
-      "const": "sesskit.message-stream/v1"
+      "const": "seshkit.message-stream/v1"
     },
     "session": {
       "type": "string",

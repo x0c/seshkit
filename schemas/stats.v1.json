@@ -1,19 +1,19 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/x0c/sesskit/schemas/stats.v1.json",
-  "title": "SessKit Stats Ledger (sesskit.stats/v1)",
+  "$id": "https://github.com/x0c/seshkit/schemas/stats.v1.json",
+  "title": "SeshKit Stats Ledger (seshkit.stats/v1)",
   "description": "Windowed active-time ledger per session or per project (full cwd grouping): bounded numbers, identifiers, and computation evidence only. Never message text, history paths, or credentials. Only load_activity event timestamps inside [since, until] seed intervals (out-of-window records are dropped, never clipped in); intervals merge within active_gap, extend event_tail past each range end, clip to the window, and truncate live sessions at now. Totals cover the full window set before any --top trim; missing stays missing (null), never a fabricated zero.",
   "type": "object",
   "required": ["schema", "backend", "window", "by", "totals"],
   "properties": {
     "schema": {
-      "const": "sesskit.stats/v1",
+      "const": "seshkit.stats/v1",
       "description": "Dataset version; the CLI envelope version is separate"
     },
     "backend": {
       "type": "string",
       "enum": ["real", "stub-degraded"],
-      "description": "Whether aggregation ran on the locked sesskit.stats core (real) or a degraded CLI-local stub (stub-degraded)"
+      "description": "Whether aggregation ran on the locked seshkit.stats core (real) or a degraded CLI-local stub (stub-degraded)"
     },
     "window": {
       "type": "object",

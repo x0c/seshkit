@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/x0c/sesskit/schemas/conversation.v1.json",
-  "title": "SessKit Conversation Message",
+  "$id": "https://github.com/x0c/seshkit/schemas/conversation.v1.json",
+  "title": "SeshKit Conversation Message",
   "type": "object",
   "required": ["role", "text"],
   "properties": {

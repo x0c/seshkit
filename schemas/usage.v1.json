@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/x0c/sesskit/schemas/usage.v1.json",
-  "title": "SessKit Usage Snapshot (sesskit.usage/v1)",
+  "$id": "https://github.com/x0c/seshkit/schemas/usage.v1.json",
+  "title": "SeshKit Usage Snapshot (seshkit.usage/v1)",
   "description": "Preserved native token/cost usage for one session: a bounded summary plus optional paged records/observations. Sums only cover proven non-overlapping records; missing stays missing and explicit zero stays zero.",
   "type": "object",
   "required": ["schema", "runtime", "state", "summary"],
   "properties": {
     "schema": {
-      "const": "sesskit.usage/v1",
+      "const": "seshkit.usage/v1",
       "description": "Dataset version; the CLI envelope version is separate"
     },
     "session_ref": { "type": ["string", "null"] },

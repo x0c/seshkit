@@ -1,7 +1,7 @@
 # Message streaming
 
-Use SessKit to display an existing agent session incrementally without maintaining
-six native parsers. SessKit observes; the application owns presentation, native
+Use SeshKit to display an existing agent session incrementally without maintaining
+six native parsers. SeshKit observes; the application owns presentation, native
 transport, access control and execution. No agent is launched, resumed or interrupted.
 
 This API requires v0.2.25 or later, including all seven reviewed repairs. The
@@ -17,7 +17,7 @@ Python 3.10+ environment. macOS and Linux are supported; no extra dependency is 
 A session is the same dictionary returned by a runtime scanner:
 
 ```python
-from sesskit import get_adapter, open_message_stream
+from seshkit import get_adapter, open_message_stream
 
 sessions = get_adapter("pi").scan(limit=5)
 if sessions:
@@ -38,7 +38,7 @@ The Python caller owns its overall time/output budget. Use the context manager o
 ## Feed an existing native subscription
 
 ```python
-from sesskit import NativeEventSource, open_message_stream
+from seshkit import NativeEventSource, open_message_stream
 
 source = NativeEventSource()
 # The existing execution/transport owner forwards each decoded native JSON object:
@@ -57,7 +57,7 @@ producer mutation cannot change queued records. It does not propagate malformed
 input or overflow exceptions into an agent callback. Call `source.disconnect()`
 on a transport failure and `source.reconnect()` after the host reconnects; the
 stream changes mode automatically. Transport exceptions, credentials and account
-selection stay with the existing owner, not in SessKit configuration.
+selection stay with the existing owner, not in SeshKit configuration.
 
 The input understands these inspected native event shapes:
 
@@ -103,7 +103,7 @@ to typed/incremental activity support.
 
 ## Applying records
 
-The schema is `sesskit.message-stream/v1`, shipped in both schema directories.
+The schema is `seshkit.message-stream/v1`, shipped in both schema directories.
 
 1. `reset`: discard the displayed observation window for that generation.
 2. `upsert`: replace the whole value at `key` with `event`; **never append its text**.
@@ -144,18 +144,18 @@ reset rather than promising exactly-once delivery across incompatible sources.
 ## Any language: JSONL CLI
 
 ```bash
-sesskit stream pi:SESSION_ID --once
-sesskit stream pi:SESSION_ID --polls 20 --interval 0.1
-sesskit stream pi:SESSION_ID --unbounded
-sesskit stream pi:SESSION_ID --input native-events.jsonl --polls 3
-sesskit stream opencode:SESSION_ID --input - --input-format sse --unbounded
-sesskit describe stream
+seshkit stream pi:SESSION_ID --once
+seshkit stream pi:SESSION_ID --polls 20 --interval 0.1
+seshkit stream pi:SESSION_ID --unbounded
+seshkit stream pi:SESSION_ID --input native-events.jsonl --polls 3
+seshkit stream opencode:SESSION_ID --input - --input-format sse --unbounded
+seshkit describe stream
 ```
 
 Each stdout line is a **bare stream record**, including pre-start failures as an
 `end` record with structured `error`. Other commands retain their single-envelope
 JSON contract. No progress text or raw transport exception is mixed into stdout.
-The last example consumes the **host's existing** SSE connection; SessKit does not
+The last example consumes the **host's existing** SSE connection; SeshKit does not
 start a server or acquire credentials. Input files/pipes are borrowed, not controlled.
 Do not mix buffered reads with the descriptor input. A finite input reaching EOF
 means automatic history degradation, not a completed agent turn.
@@ -176,7 +176,7 @@ an event/outcome and does not imply the observation itself failed.
 Closing a callback bridge sends no cancellation. The host must unregister its
 SDK callback when done. Closing a CLI input pipe can be visible to its producer
 (e.g. broken pipe); keep the execution owner's transport alive independently if
-that native producer couples stdout closure to process exit. SessKit never claims
+that native producer couples stdout closure to process exit. SeshKit never claims
 that an arbitrary owned child-process pipe has harmless detach semantics.
 
 Native message/tool/error content may contain private code or credentials. Protect
@@ -218,13 +218,13 @@ reproduction, not repair; use the required-behavior regressions for acceptance.
 
 | ID | Priority | Conditions and observed failure | Owning implementation |
 |---|---|---|---|
-| MS-01 | P2 | Claude SDK emits one final per content block with the same message ID. Re-enumerating each final from zero overwrites earlier text with a later tool block and leaves a stale partial tool row. | [Native block normalization](../src/sesskit/stream_native.py), `_blocks` / `_claude` |
-| MS-02 | P2 | A dense finite NDJSON file can overflow the descriptor reader's own admission queue before it drains. A 300-record fixture lost its final message; `consumer_overflow` and `gap` were reported. This is read-density dependent, not a global 256-record input limit. | [Descriptor input](../src/sesskit/stream_source.py), `NativeJSONSource.poll` |
-| MS-03 | P2 | If a Python caller drops its input-handle reference, the saved descriptor number can be recycled for an unrelated file and its valid native events can become live upserts. Demonstrated on Python 3.12.12/macOS. The CLI retains its input handle and was not reproduced as affected. Keep a strong caller reference and the handle open while observing; an explicit early close is also a caller-lifetime violation. | [Borrowed input lifetime](../src/sesskit/stream_source.py), `NativeJSONSource.__init__` |
-| MS-04 | P2 | Kimi legacy history becomes unavailable after one transient stat failure, then remains unavailable when the readable file's full fingerprint is unchanged. The no-change fast path never reloads it. | [Legacy history](../src/sesskit/streaming.py), `_read_legacy_history` |
-| MS-05 | P2 | Replacing Kimi's legacy history with identical conversation content at a new inode returns available without the promised observation `reset` or new generation. | [Legacy replacement](../src/sesskit/streaming.py), `_read_legacy_history` |
-| MS-06 | P2 | A malformed Kimi `items.remove` with string `ids` uses substring membership, so `ids="abc"` removes display turn `"b"` without a gap signal. No persisted data is deleted. | [Kimi operations](../src/sesskit/stream_native.py), `_kimi` |
-| MS-07 | P3 | An argparse-level error with options before the session reference emits `session="unknown"` even when the reference is present. JSONL error framing and exit 2 remain correct. | [CLI dispatch](../src/sesskit/cli.py), `dispatch` / `JSONArgumentParser.error` |
+| MS-01 | P2 | Claude SDK emits one final per content block with the same message ID. Re-enumerating each final from zero overwrites earlier text with a later tool block and leaves a stale partial tool row. | [Native block normalization](../src/seshkit/stream_native.py), `_blocks` / `_claude` |
+| MS-02 | P2 | A dense finite NDJSON file can overflow the descriptor reader's own admission queue before it drains. A 300-record fixture lost its final message; `consumer_overflow` and `gap` were reported. This is read-density dependent, not a global 256-record input limit. | [Descriptor input](../src/seshkit/stream_source.py), `NativeJSONSource.poll` |
+| MS-03 | P2 | If a Python caller drops its input-handle reference, the saved descriptor number can be recycled for an unrelated file and its valid native events can become live upserts. Demonstrated on Python 3.12.12/macOS. The CLI retains its input handle and was not reproduced as affected. Keep a strong caller reference and the handle open while observing; an explicit early close is also a caller-lifetime violation. | [Borrowed input lifetime](../src/seshkit/stream_source.py), `NativeJSONSource.__init__` |
+| MS-04 | P2 | Kimi legacy history becomes unavailable after one transient stat failure, then remains unavailable when the readable file's full fingerprint is unchanged. The no-change fast path never reloads it. | [Legacy history](../src/seshkit/streaming.py), `_read_legacy_history` |
+| MS-05 | P2 | Replacing Kimi's legacy history with identical conversation content at a new inode returns available without the promised observation `reset` or new generation. | [Legacy replacement](../src/seshkit/streaming.py), `_read_legacy_history` |
+| MS-06 | P2 | A malformed Kimi `items.remove` with string `ids` uses substring membership, so `ids="abc"` removes display turn `"b"` without a gap signal. No persisted data is deleted. | [Kimi operations](../src/seshkit/stream_native.py), `_kimi` |
+| MS-07 | P3 | An argparse-level error with options before the session reference emits `session="unknown"` even when the reference is present. JSONL error framing and exit 2 remain correct. | [CLI dispatch](../src/seshkit/cli.py), `dispatch` / `JSONArgumentParser.error` |
 
 MS-01's trigger is supported by the [Claude SDK message-flow contract](https://code.claude.com/docs/en/agent-sdk/streaming-output).
 The other proofs exercise internal public boundaries or malformed synthetic native
@@ -255,9 +255,9 @@ and emitted `ResourceWarning: unclosed file`; its complete warning remains retai
 without suppression. The repaired regressions pass with `ResourceWarning` treated
 as an error; no real user file or producer was involved. Original review evidence
 is retained under
-`~/.config/sesskit/development/message-stream-review-20261103-6dda6090/`; sealed
+`~/.config/seshkit/development/message-stream-review-20261103-6dda6090/`; sealed
 review artifacts and repair diagnostics/acceptance records are under
-`~/.config/sesskit/development/message-stream-fix-20261104-6dda6090/`.
+`~/.config/seshkit/development/message-stream-fix-20261104-6dda6090/`.
 
 ## Verification and limits
 
@@ -282,7 +282,7 @@ review artifacts and repair diagnostics/acceptance records are under
   native cancellation semantics are not accepted merely by testing event formats.
   No automatic cross-process attachment or raw terminal-byte support is claimed.
 
-The validated repair source is [commit `8dcdfed`](https://github.com/x0c/sesskit/commit/8dcdfed78fc35cda5d4a0d6303a98962dc6379f1).
+The validated repair source is [commit `8dcdfed`](https://github.com/x0c/seshkit/commit/8dcdfed78fc35cda5d4a0d6303a98962dc6379f1).
 Before v0.2.25, the locally installed repaired source build reported package
 version `0.2.24`; that version alone did not identify those repaired bytes or
 update the public v0.2.24 release assets. The repair receipt records its wheel checksum, 60 installed package-file
@@ -291,11 +291,11 @@ Reusable identity checks live in [artifact handoff](~/.config/agentsync/docs/AGE
 
 Evidence is partitioned by the artifact it actually checked:
 
-- `~/.config/sesskit/development/message-stream-20261103-6dda6090/`: original
+- `~/.config/seshkit/development/message-stream-20261103-6dda6090/`: original
   implementation, initial Linux failure and original platform/consumer evidence.
-- `~/.config/sesskit/development/message-stream-review-20261103-6dda6090/`:
+- `~/.config/seshkit/development/message-stream-review-20261103-6dda6090/`:
   independent findings and coordinator reproductions of the original defects.
-- `~/.config/sesskit/development/message-stream-fix-20261104-6dda6090/`:
+- `~/.config/seshkit/development/message-stream-fix-20261104-6dda6090/`:
   repaired-source matrix (1068/1044 passes), final build/Ruff/distribution logs,
   installed consumer/native checks and `delivery-receipt.json`. Sealed review
   artifacts remain in its `review-archive/` while original worker sessions

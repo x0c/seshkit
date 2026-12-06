@@ -1,14 +1,14 @@
-# GitHub discovery (SessKit)
+# GitHub discovery (SeshKit)
 
-**Must read** before changing the public GitHub About description, Topics, or README first screen. Ranking method and “learn from winners” rules live in the global agentsync doc `GITHUB_STAR_GROWTH_GUIDE.md` §4; this file freezes **SessKit’s** need queries and the 2026-09-12 baseline.
+**Must read** before changing the public GitHub About description, Topics, or README first screen. Ranking method and “learn from winners” rules live in the global agentsync doc `GITHUB_STAR_GROWTH_GUIDE.md` §4; this file freezes **SeshKit’s** need queries and the 2026-09-12 baseline.
 
-SessKit is a **library + JSON CLI** that parses and exports local session files. It is **not** Corral (a TUI / session manager). Do not reuse Corral search queries (`claude code session manager`, `claude code session history`) as this repo’s KPI, and do not describe SessKit as a session manager.
+SeshKit is a **library + JSON CLI** that parses and exports local session files. It is **not** Corral (a TUI / session manager). Do not reuse Corral search queries (`claude code session manager`, `claude code session history`) as this repo’s KPI, and do not describe SeshKit as a session manager.
 
 Do not rename the repository unless the product owner explicitly asks.
 
 ## Frozen need queries (Best Match, no `--sort`)
 
-| Person is stuck | Query they would type | 2026-09-12 pool | SessKit rank |
+| Person is stuck | Query they would type | 2026-09-12 pool | SeshKit rank |
 |---|---|---:|---|
 | Claude Code chat is files on disk; need to parse them | `parse claude code session files` | 12 | not in pool |
 | Need a JSON dump of local Claude Code conversations, not a TUI | `export claude code conversation json` | 7 | not in pool |
@@ -26,7 +26,7 @@ Do **not** copy their product claims (usage dashboards, Chrome exporters for cla
 
 ## Winner tricks (types only)
 
-| Type | Seen on | Adopt for SessKit? |
+| Type | Seen on | Adopt for SeshKit? |
 |---|---|---|
 | Name/description = the query | `nitsanavni/session`, `BobDLA/agent-session-parser` | Yes — About + first README sentence (cannot rename) |
 | Install in the first screen | `claude-session-parser`, `claude-code-data`, `claude-transcripts` | Yes |

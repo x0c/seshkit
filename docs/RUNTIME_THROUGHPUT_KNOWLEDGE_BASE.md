@@ -6,7 +6,7 @@ official web documentation, runtime writers and existing local histories.
 usage schema, runtime setting or native history was changed.
 
 This document owns native timing locations, interpretation limits and the verified
-SessKit gaps. The [native usage design](NATIVE_USAGE_DATA_DESIGN.md) owns the proposed
+SeshKit gaps. The [native usage design](NATIVE_USAGE_DATA_DESIGN.md) owns the proposed
 usage model/reconciliation; the [runtime parsing KB](RUNTIME_PARSING_KNOWLEDGE_BASE.md)
 owns history loading. General recorded-usage evidence rules remain in the shared
 [session integration guide](~/.config/agentsync/docs/AGENT_SESSION_INTEGRATION_GUIDE.md#recorded-usage-and-estimates).
@@ -73,7 +73,7 @@ Sources: [assistant types][P1], [stream timer][P2],
   native provider measurements. `tokensPerSecond` on the faux model is a
   simulated-playback setting, not measured speed.
 
-The existing SessKit Pi collector preserves usage but drops response timing.
+The existing SeshKit Pi collector preserves usage but drops response timing.
 
 ## OpenCode
 
@@ -103,7 +103,7 @@ Sources at one inspected writer pin: [runner][O1], [message projection][O2],
   First-output timing was attached to a client telemetry span, not the checked
   persisted message. Future provider metadata/store versions remain unverified.
 
-SessKit currently retains the usage buckets but not these timing endpoints.
+SeshKit currently retains the usage buckets but not these timing endpoints.
 
 ## Kimi Code
 
@@ -121,7 +121,7 @@ verified in the installed writer and native records, not inferred from that pin.
   `llmStreamDurationMs`/`llmFirstTokenLatencyMs` and related timings.
 - `llmStreamDurationMs` measures first streaming part to `llm.done` on the
   client. The runtime's own debug formatter divides `usage.output` by this
-  duration. Its 50 ms display threshold is display policy, not a SessKit
+  duration. Its 50 ms display threshold is display policy, not a SeshKit
   accounting requirement.
 - `llmFirstTokenLatencyMs` is client request-entry to first streaming part
   **of any kind**, not proven provider TTFT or first visible text token.
@@ -145,7 +145,7 @@ verified in the installed writer and native records, not inferred from that pin.
   output values. It is a secondary, rotation-limited source, not live-only
   data. Preserve disagreements rather than silently overwriting either source.
 
-SessKit currently reads `usage.record` counters but ignores nested step timing
+SeshKit currently reads `usage.record` counters but ignores nested step timing
 and does not establish this finer call association.
 
 ## Claude Code
@@ -175,7 +175,7 @@ The writer is closed; no writer commit was inspected.
   response's output with only thinking time.
 - `usage.speed` (`fast`/`standard`) is a configuration echo, not measured TPS.
 
-SessKit ignores `api-request` timing/linkage and the cumulative/turn/thinking
+SeshKit ignores `api-request` timing/linkage and the cumulative/turn/thinking
 durations; current usage models do not provide their typed time evidence.
 
 ## Codex CLI
@@ -207,7 +207,7 @@ Sources: [turn clocks and first-output triggers][X1], [usage accumulation][X2],
   neither its documented usage counters nor live internal events establish
   historical first/last-token timing.
 
-SessKit currently drops turn timing. Historical per-call generation speed is
+SeshKit currently drops turn timing. Historical per-call generation speed is
 not established by the checked rollout format.
 
 ## Cursor Agent CLI
@@ -254,8 +254,8 @@ Independent coordinator checks (counts only; no session content or ids published
 | Cursor | Official output page, installed result printer, and 24+100 parsed JSON blobs across two stores; unsupported binary coverage remains explicit. |
 
 The current checkout's `UsageObservation`/`UsageRecord` in
-[`usage.py`](../src/sesskit/usage.py) have no typed timing/rate fields.
-A native capability is **not** an implemented or released SessKit feature.
+[`usage.py`](../src/seshkit/usage.py) have no typed timing/rate fields.
+A native capability is **not** an implemented or released SeshKit feature.
 
 Recommended next implementation slice, not adopted API design: preserve the
 supported per-operation native timings and their endpoint meanings through the
@@ -290,7 +290,7 @@ rate arithmetic remains unavailable with diagnostics, never a fabricated rate.
 The owner authorized delivery of all evidence-backed historical performance data
 on 2026-11-01. Deliver a separate read-only performance projection over the existing
 adapter registry: Python `load_performance(session, history_view="all_branches")`
-and `sesskit performance SESSION_REF`, dataset `sesskit.performance/v1`.
+and `seshkit performance SESSION_REF`, dataset `seshkit.performance/v1`.
 Existing usage totals, transcript v1, statuses and legacy Usage semantics stay
 unchanged. Performance records are timing/rate observations, never additive billing
 rows or a second session/turn hierarchy. No executor, live collector, pricing,
@@ -413,7 +413,7 @@ runtime or model performance baseline.
   native-runtime acceptance. No platform support expansion is claimed.
 - Full logs, native-oracle script, source-tree identity and artifact/install
   receipts are retained privately under
-  `~/.config/sesskit/development/unfinished-audit-20261102-lIxXi4/`.
+  `~/.config/seshkit/development/unfinished-audit-20261102-lIxXi4/`.
   Source installations must use that committed artifact rather than a dirty
   checkout containing unrelated pending runtime or documentation changes.
 - Snapshot usage and historical performance are delivered capabilities. Usage

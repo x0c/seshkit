@@ -423,18 +423,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "sesskit-cli"
+name = "seshkit-cli"
 version = "0.3.21"
 dependencies = [
  "clap",
  "serde",
  "serde_json",
- "sesskit-core",
- "sesskit-stats",
+ "seshkit-core",
+ "seshkit-stats",
 ]
 
 [[package]]
-name = "sesskit-core"
+name = "seshkit-core"
 version = "0.3.21"
 dependencies = [
  "memchr",
@@ -446,7 +446,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sesskit-stats"
+name = "seshkit-stats"
 version = "0.1.0"
 dependencies = [
  "memchr",
@@ -454,7 +454,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sesskit-core",
+ "seshkit-core",
  "time",
 ]
 

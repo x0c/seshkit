@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/x0c/sesskit/schemas/session-relations.v1.json",
-  "title": "SessKit native session relations",
+  "$id": "https://github.com/x0c/seshkit/schemas/session-relations.v1.json",
+  "title": "SeshKit native session relations",
   "type": "object",
   "required": ["schema", "runtime", "id", "count", "relations"],
   "properties": {
-    "schema": {"const": "sesskit.session-relations/v1"},
+    "schema": {"const": "seshkit.session-relations/v1"},
     "runtime": {"type": "string"},
     "id": {"type": "string", "minLength": 1},
     "count": {"type": "integer", "minimum": 0},

@@ -1,7 +1,7 @@
 # Abstraction Redesign
 
 Status: accepted direction (2026-09-29); implementation staged. This document owns
-the target shape of SessKit's cross-runtime abstraction and the order in which it
+the target shape of SeshKit's cross-runtime abstraction and the order in which it
 is reached. Current behavior stays authoritative in `docs/CONTRACT.md` and
 `docs/UNIFIED_ABSTRACTION_KNOWLEDGE_BASE.md` until each stage lands; research
 evidence is collected in §6.
@@ -24,7 +24,7 @@ evidence is collected in §6.
 
 ### Native data scope (owner clarification, 2026-10-30)
 
-SessKit does not perform agent evaluation. It supplies as much useful,
+SeshKit does not perform agent evaluation. It supplies as much useful,
 source-supported session data as possible so independent consumers can analyze
 or evaluate it without maintaining a second native-history parser. Token and
 recorded-cost evidence must support the finest granularity the source actually
@@ -51,7 +51,7 @@ all design proposals as delivered.
 
 ### Rust implementation boundary
 
-SessKit is a reusable, read-only interpreter of native agent evidence. The
+SeshKit is a reusable, read-only interpreter of native agent evidence. The
 Rust cutover should remove duplicated interpretation wherever the same native
 record currently means different things in chat, transcript, and analysis.
 A host integration is an acceptance path, not a reason to add a host-specific
@@ -202,7 +202,7 @@ empty. Verify cold start, append, resumed cursor, rewrite, and mixed inputs;
 also verify structured interaction and error evidence plus preserved tool
 correlation. The current message, relation and stream views don't substitute
 for this revision contract. The activity snapshot implementation
-(`sesskit.activity/v1`) covers all six controlled runtimes (`codex`, `claude`,
+(`seshkit.activity/v1`) covers all six controlled runtimes (`codex`, `claude`,
 `pi`, `opencode`, `cursor`, and `antigravity`; `kimi` remains `unsupported` by
 scope): Codex reuses the rollout row decoder with native turn boundaries, links,
 and lifecycle records; Claude, Pi, Antigravity, OpenCode, and Cursor project
@@ -225,9 +225,9 @@ appears at deployment.
 - **Single interpretation (P2).** Typed activity is the only interpreter of raw records. Plain conversation, v1 transcript, list previews, and status tags are projections of it with one documented error policy.
 - **Session record split (P3).** `SessionRef` (runtime, native id, history location), `SessionMetadata` (cwd, times, native title, relations), `SessionSummary` (previews, outcome), `ProcessObservation` (pid and its evidence). Display strings belong to consumers. The flat v1 record remains a compatibility projection until a versioned schema retires it.
 - **Turns (P4).** A turn is an interaction span, with user-delimited inference as a fallback. Use native boundaries only when their semantics match that normalized span; preserve model-call/step boundaries separately. A native object named "turn" or an OpenCode step is not automatically a normalized user turn. Keep boundary kind and native-versus-derived evidence explicit. `TurnOutcome` states: `completed`, `awaiting_input`, `interrupted`, `failed`, `rejected` (the model refused; not an error), `in_progress`, `unknown`, with evidence, optional error, and the native stop reason kept verbatim next to the normalized value. The session outcome is derived from the last turn. A bare trailing user message is weak evidence: it may yield `in_progress` with inferred evidence, never `awaiting_input`.
-- **Typed events (P5).** Events are a tagged union of per-kind types sharing `seq`, `ts`, `message_id`, `turn_id`, and `evidence`; native raw payloads stay attached. Target kinds: `user_message`, `assistant_message`, `thinking`, `tool_call`, `tool_result`, `interaction_request`, `interaction_resolution`, `error`, `compaction`, `system_context`, `attachment`, `usage`, `plan_update`, `queued_input`, `lifecycle`. A paired `ToolInvocation` view is provided by SessKit with status `proposed`, `succeeded`, `failed`, `denied` (refusal by a person or policy, never `failed`), `awaiting_approval`, `timed_out`, `unknown`; missing evidence is `unknown`, never success.
+- **Typed events (P5).** Events are a tagged union of per-kind types sharing `seq`, `ts`, `message_id`, `turn_id`, and `evidence`; native raw payloads stay attached. Target kinds: `user_message`, `assistant_message`, `thinking`, `tool_call`, `tool_result`, `interaction_request`, `interaction_resolution`, `error`, `compaction`, `system_context`, `attachment`, `usage`, `plan_update`, `queued_input`, `lifecycle`. A paired `ToolInvocation` view is provided by SeshKit with status `proposed`, `succeeded`, `failed`, `denied` (refusal by a person or policy, never `failed`), `awaiting_approval`, `timed_out`, `unknown`; missing evidence is `unknown`, never success.
 - **Error taxonomy (P7).** Closed kinds: `rate_limited`, `quota_exhausted`, `auth`, `context_length`, `provider_overloaded`, `provider_error`, `policy_blocked`, `tool_error`, `user_interrupt`, `timeout`, `runtime_crash`, `unknown`; plus `scope` (`tool`, `turn`, `session`), native `code` and `http_status` only when natively present, raw message, `retryable` (true, false, or unknown), and evidence. Unclassifiable errors are `unknown`, never guessed. Refusals and denials are not errors.
-- **Interactions.** One request model covers `question`, `permission`, `plan_approval`, `elicitation_form`, and `elicitation_url`. Resolution: `pending`, `answered`, `approved`, `denied`, `declined`, `dismissed`, `expired`, `unknown`, plus `decided_by` (`human`, `policy`, `unknown`) and `is_secret` / `is_blocking` where native. Approval polarity and explicit "no" are never folded into dismissal. SessKit models requests and resolutions as data only; submitting answers stays with the host.
+- **Interactions.** One request model covers `question`, `permission`, `plan_approval`, `elicitation_form`, and `elicitation_url`. Resolution: `pending`, `answered`, `approved`, `denied`, `declined`, `dismissed`, `expired`, `unknown`, plus `decided_by` (`human`, `policy`, `unknown`) and `is_secret` / `is_blocking` where native. Approval polarity and explicit "no" are never folded into dismissal. SeshKit models requests and resolutions as data only; submitting answers stays with the host.
 - **Added concepts (P6).** Added only where native history provides evidence, each behind a capability flag: session relations (`subagent`, `fork`, `continuation`, with lineage validation that quarantines cycles, self-parents, and malformed links; a superseded session keeps its record with a `superseded_by` marker and chain resolution stops at missing targets), native usage observations and reconciled records under the [usage design](NATIVE_USAGE_DATA_DESIGN.md) (recorded values only; pricing is a consumer projection), compaction records (trigger, summary reference, first kept entry), system/injected context kept out of plain conversation, attachments, plan items with replace-all semantics, and steering versus queued input.
 - **Incremental cursors (P9).** Opaque, versioned cursor holding a content fingerprint (head checksum plus file identity, not inode alone), the committed offset of the next unread complete record (committed after processing), and runtime-specific auxiliary state (Pi leaf and chain, SQLite row id). Truncation, replacement, or fingerprint mismatch starts a new generation and resyncs; it never continues silently.
 - **Conformance (P8).** A shared conformance suite runs every adapter against synthetic fixtures (ordering, pairing, evidence, error, and outcome invariants). A `verify` CLI command runs real-history parity and timing over local sessions and prints counts only, never content.
@@ -235,16 +235,16 @@ appears at deployment.
 ## 3. Invariants
 
 - Unknown stays unknown: no success, answer, or completion is inferred without evidence.
-- v1 transcript output and existing snapshot-command envelopes stay byte-compatible until a versioned schema change. The additive message stream uses its own `sesskit.message-stream/v1` JSONL contract.
-- SessKit remains host-neutral: no host names, paths, claims, or policies in core. Host behavior enters only through per-call extensions.
+- v1 transcript output and existing snapshot-command envelopes stay byte-compatible until a versioned schema change. The additive message stream uses its own `seshkit.message-stream/v1` JSONL contract.
+- SeshKit remains host-neutral: no host names, paths, claims, or policies in core. Host behavior enters only through per-call extensions.
 - Kimi typed-activity adaptation is deferred; existing Kimi behavior is unchanged.
 
 ## 4. Stages
 
 | Stage | Scope | Depends on |
 |---|---|---|
-| A | Conformance suite and `verify` command (P8) — landed 2026-09-30: `src/sesskit/conformance.py` + `tests/test_conformance.py`, `sesskit verify` as the real-history gate; 2026-09-30 fix: unmatched-call check scoped to the terminal turn, Pi reader emits compaction linkage like the snapshot | — |
-| B | Adapter protocol, capabilities, adapters delegating to existing functions (P1) — landed 2026-09-30: `src/sesskit/adapters/` (`RuntimeAdapter`, frozen `Capabilities`, one adapter per runtime), `get_adapter`/`list_adapters` in the public API, capabilities in `sesskit describe` | — |
+| A | Conformance suite and `verify` command (P8) — landed 2026-09-30: `src/seshkit/conformance.py` + `tests/test_conformance.py`, `seshkit verify` as the real-history gate; 2026-09-30 fix: unmatched-call check scoped to the terminal turn, Pi reader emits compaction linkage like the snapshot | — |
+| B | Adapter protocol, capabilities, adapters delegating to existing functions (P1) — landed 2026-09-30: `src/seshkit/adapters/` (`RuntimeAdapter`, frozen `Capabilities`, one adapter per runtime), `get_adapter`/`list_adapters` in the public API, capabilities in `seshkit describe` | — |
 | C | Turn model, error taxonomy, typed event union and tool invocation view, additive (P4, P5, P7) — landed 2026-09-30, aligned to research 2026-10-01: `ErrorKind` (+`policy_blocked`, `timeout`) + `classify_error`/`native_http_status` (`errors.py`), `Turn`/`TurnOutcome` (`completed`/`awaiting_input`/`interrupted`/`failed`/`rejected`/`in_progress`/`unknown`, verbatim `stop_reason`, `pending` alias) + `derive_turns`/`derive_session_outcome`/`pair_invocations` (`turns.py`; invocation status `proposed`/`succeeded`/`failed`/`denied`/`awaiting_approval`/`timed_out`/`unknown` + `pairing`), per-kind views + `as_typed` and `turn_id`/`retryable`/`scope`/`http_status` additive fields (`models.py`), `AgentError.scope`/`http_status`, `InteractionRequest` polarity (`approved`/`denied`/`declined`, `decided_by`, `is_secret`/`is_blocking`; `elicitation_form`/`elicitation_url`), `tests/test_turns_errors.py` | — |
 | D | Incremental reader (P9), Pi first — landed 2026-09-30 (file tree, checksum + `parentId` chain, metadata-only no-change polls); SQLite slice: Cursor (`store.db` blobs, `rowid` window, WAL-visible) and OpenCode (v1 `message`/`part`, v2 `session_message`, per-session ordering keys) with fingerprint + row-position cursors, reset on vacuum/reuse/replacement, stable `seq`, pairing-preserving pages, `verify` reader checks; SQLite deltas landed 2026-09-30 (F2: append polls read only rows past the committed position plus a bounded recheck window — per-row length/head signature for Cursor, `time_updated` + lengths for OpenCode — with carried feed state and cursor aux, count-growth accounting, reset only on evidence); JSONL slice: Claude and Codex byte-offset cursors (frozen-prefix head-checksum fingerprint, committed offset, interpreter aux state) over the snapshot row-sequence builders, one-pass cold build with bounded tail-window return and snapshot-global seqs, append-only polls, in-generation paging with global pairing, optimistic trailing-error emit + late-linkage enrichment documented | — |
 | E | Host-policy extraction behind per-call extensions — landed 2026-09-30 (v0.2.0): per-scan `HostExtension` carries hosted claims, environment keys, isolation directories, excerpt/handoff transforms, title-generation markers, ephemeral prefixes, legacy share ids, and cache; no downstream names remain in `src/` or `schemas/`. Remaining debt: `docs/CONTRACT.md` still names one downstream consumer in about ten passages, several of which state that consumer's own obligations (keep the missing-cwd default, soft-fail loads); those obligations belong in the consumer's docs, and the contract should state the host-neutral rule only. | — |
@@ -264,7 +264,7 @@ Each stage lands with conformance fixtures, real-history parity for affected run
 
 ### 5.1 Third-party message streaming and native attachment
 
-Owner request (2026-11-02): investigate whether SessKit can read agent output as
+Owner request (2026-11-02): investigate whether SeshKit can read agent output as
 it is produced. The owner subsequently authorized OpenCode research, split by
 runtime with coordinator verification and integration. The checked findings are
 recorded in [Agent output streaming knowledge base](STREAMING_OUTPUT_KNOWLEDGE_BASE.md):
@@ -272,7 +272,7 @@ native live-output paths exist, but access to an already-running session depends
 on its exposed observer surface. On 2026-11-03 the owner adopted third-party
 message streaming with automatic service degradation, superseding the initial
 research-only boundary. The current source implements `open_message_stream`,
-caller-owned native input bridges and the `sesskit stream` JSONL command; see the
+caller-owned native input bridges and the `seshkit stream` JSONL command; see the
 [message streaming guide](MESSAGE_STREAMING_GUIDE.md) for the delivered contract
 and acceptance limits. Unavailable live input automatically falls back to history;
 this is normal behavior, not a separate approval gate.
@@ -302,7 +302,7 @@ structured-output, SDK, protocol and externally supplied event feeds; do not ass
 that stdout, terminal repaint text or a documented live event is recoverable from
 stored history. Distinguish attaching to an already-running session from observing
 one launched through an owning executor. Evaluate observation separately from
-session launch/control; this request does not move execution ownership into SessKit.
+session launch/control; this request does not move execution ownership into SeshKit.
 
 Report supported source/version, event granularity, flush/arrival latency, native
 identity and ordering, reconnect/replay/dedup/gap behavior, updates/resets, bounded
@@ -344,7 +344,7 @@ Sources: Claude Agent SDK [agent loop](https://code.claude.com/docs/en/agent-sdk
 - **Capability declaration.** vibe-kanban declares per-executor capabilities and normalizes each executor's log into shared entry types with a tool status enum (`crates/executors/src/executors/mod.rs`, `crates/executors/src/logs/mod.rs` at `BloopAI/vibe-kanban@d5cbb53`). Adopted: explicit capabilities, absent means unknown. Not adopted: spawn, approval-service, and display-oriented action types in the core model; its live patch-stream transport (it has no resumable cursor).
 - **Adapter layout at scale.** [ccusage](https://github.com/ccusage/ccusage) (19 runtime adapters, `rust/adapters/` at `7f32aaf`) keeps a per-runtime `paths/parser/loader/types` layout with fixture tests, but has no capability declaration, and runtime differences leak into CLI branches. Adopted: layout, fixture harness, Pi lineage quarantine (`adapters/pi/src/loader.rs`), cost as a separate projection. Not adopted: convention-only adapters.
 - **Outcome and refusal states.** A2A task states distinguish input-required, auth-required, rejected, canceled, and failed (`specification/a2a.proto` at `a2aproject/A2A@72b3761`; [overview](https://agent2agent.info/docs/concepts/task)). AI SDK tool parts separate `output-error` from `output-denied` and record approval reasons and automatic decisions ([UI message](https://ai-sdk.dev/docs/reference/ai-sdk-core/ui-message), [tool usage](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot-tool-usage), [tool approvals](https://ai-sdk.dev/docs/agents/tool-approvals)). MCP elicitation distinguishes accept, decline, and cancel, and form versus URL modes ([spec](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation)); ACP mirrors this ([elicitation](https://agentclientprotocol.com/protocol/v2/elicitation)). Adopted: refusal and denial are never errors; resolution keeps polarity.
-- **Event vocabulary.** AG-UI defines lifecycle, text, reasoning, tool call, and interrupt events with shared ids and resumption without re-emission ([events](https://docs.ag-ui.com/concepts/events), [interrupts](https://docs.ag-ui.com/concepts/interrupts), [subagents](https://docs.ag-ui.com/concepts/subagents)). OpenTelemetry GenAI conventions provide usage and conversation vocabulary and a compaction marker, but only `error.type` is stable ([overview](https://opentelemetry.io/blog/2026/genai-observability)). Adopted: vocabulary and id-based grouping. Not adopted for the persisted-history projection: OTel attribute names as SessKit fields or streaming start/content/end assembly. Live-output observation is a separate owner request (§5.1), with its current feasibility evidence in [the streaming knowledge base](STREAMING_OUTPUT_KNOWLEDGE_BASE.md); that earlier persisted-history decision neither prohibits nor implements live observation.
+- **Event vocabulary.** AG-UI defines lifecycle, text, reasoning, tool call, and interrupt events with shared ids and resumption without re-emission ([events](https://docs.ag-ui.com/concepts/events), [interrupts](https://docs.ag-ui.com/concepts/interrupts), [subagents](https://docs.ag-ui.com/concepts/subagents)). OpenTelemetry GenAI conventions provide usage and conversation vocabulary and a compaction marker, but only `error.type` is stable ([overview](https://opentelemetry.io/blog/2026/genai-observability)). Adopted: vocabulary and id-based grouping. Not adopted for the persisted-history projection: OTel attribute names as SeshKit fields or streaming start/content/end assembly. Live-output observation is a separate owner request (§5.1), with its current feasibility evidence in [the streaming knowledge base](STREAMING_OUTPUT_KNOWLEDGE_BASE.md); that earlier persisted-history decision neither prohibits nor implements live observation.
 - **Incremental reading.** Log shippers identify files by content fingerprint rather than inode alone, commit offsets after processing, and reset on truncation ([Vector file source](https://vector.dev/docs/reference/configuration/sources/file), [Fluent Bit tail](https://docs.fluentbit.io/manual/data-pipeline/inputs/tail)). Adopted in the cursor design (§2).
 - **Schema evolution.** Keep versioned JSON schemas with additive evolution, open metadata maps, and raw payload preservation; code generation without versioned schema files (vibe-kanban) is not adopted.
 

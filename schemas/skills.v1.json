@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/x0c/sesskit/schemas/skills.v1.json",
-  "title": "SessKit Skill Invocations (sesskit.skills/v1)",
+  "$id": "https://github.com/x0c/seshkit/schemas/skills.v1.json",
+  "title": "SeshKit Skill Invocations (seshkit.skills/v1)",
   "description": "Normalized cross-runtime skill invocation dataset separating active (explicit) user invocations from passive (auto) model-side skill tool calls and read-only SKILL.md accesses, with native/inferred evidence.",
   "type": "object",
   "required": ["schema", "summary"],
   "properties": {
-    "schema": { "const": "sesskit.skills/v1" },
+    "schema": { "const": "seshkit.skills/v1" },
     "state": {
       "type": "string",
       "enum": ["available", "empty", "unavailable", "unsupported"]
