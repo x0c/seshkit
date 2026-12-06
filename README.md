@@ -183,7 +183,7 @@ If you run multiple AI coding agents daily, check out the rest of the local-firs
 | **[subswap](https://github.com/x0c/subswap)** | Check remaining quota and switch Claude Code, Codex, Cursor, Kimi Code & OpenCode accounts without logging out. |
 | **[agentsync](https://github.com/x0c/agentsync)** | Sync `AGENTS.md`, `CLAUDE.md`, skills, and MCP configs across coding agents from one local source of truth. |
 | **[agent-doc-skills](https://github.com/x0c/agent-doc-skills)** | Navigable project knowledge base skills (`doc-init`, `doc-update`, `doc-compact`) so coding agents don't rediscover your repo every session. |
-| **[agent-session-control](https://github.com/x0c/agent-session-control)** | Launch and track local coding-agent sessions from Python (library + JSON CLI + ACP adapter); history observation is delegated to SeshKit. |
+| **[seshctl](https://github.com/x0c/seshctl)** | Launch and track local coding-agent sessions from Python (library + JSON CLI + ACP adapter); history observation is delegated to SeshKit. |
 
 ## Release verification (maintainers)
 
@@ -191,7 +191,7 @@ Maintainers: see [docs/MAINTENANCE.md](docs/MAINTENANCE.md).
 
 ## Non-goals (v1)
 
-- Launching or controlling agents — use [agent-session-control](https://github.com/x0c/agent-session-control) instead
+- Launching or controlling agents — use [seshctl](https://github.com/x0c/seshctl) instead
 - A terminal UI or session manager
 - Writing or deleting session history
 - Go/TypeScript bindings (consume the CLI/schema instead)

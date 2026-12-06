@@ -168,7 +168,7 @@ Transcript v1 是兼容投影，不包含更丰富的 Python 模型中的所有�
 | **[subswap](https://github.com/x0c/subswap)** | 查剩余额度，一键切换 Claude Code、Codex、Cursor、Kimi Code 和 OpenCode 的账号，不用反复登录。 |
 | **[agentsync](https://github.com/x0c/agentsync)** | 以一份本地源统一同步 `AGENTS.md`、`CLAUDE.md`、skills 和 MCP 配置到各编程助手。 |
 | **[agent-doc-skills](https://github.com/x0c/agent-doc-skills)** | 可导航的项目知识库 skills（`doc-init`、`doc-update`、`doc-compact`），让 coding agent 不再每个会话都重新认识你的仓库。 |
-| **[agent-session-control](https://github.com/x0c/agent-session-control)** | 用 Python 启动与跟踪本地编码助手会话（库 + JSON CLI + ACP 适配器）；历史解析委托给 SeshKit。 |
+| **[seshctl](https://github.com/x0c/seshctl)** | 用 Python 启动与跟踪本地编码助手会话（库 + JSON CLI + ACP 适配器）；历史解析委托给 SeshKit。 |
 
 ## 发布校验（维护者）
 
@@ -176,7 +176,7 @@ Transcript v1 是兼容投影，不包含更丰富的 Python 模型中的所有�
 
 ## 非目标（v1）
 
-- 启动或控制助手 — 请改用 [agent-session-control](https://github.com/x0c/agent-session-control)
+- 启动或控制助手 — 请改用 [seshctl](https://github.com/x0c/seshctl)
 - 终端界面或会话管理器
 - 写入或删除会话历史
 - Go / TypeScript 绑定（请消费 CLI / Schema）
