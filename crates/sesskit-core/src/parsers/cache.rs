@@ -14,6 +14,14 @@ use crate::models::{display_cwd, SessionInfo};
 use crate::parsers::{cwd_exists, env_dir, ScanOptions};
 use crate::timeutil::format_message_time;
 
+/// Bump whenever parser/status/completion semantics change so stale cached
+/// `SessionInfo` rows in `session-list-v1.sqlite` are automatically invalidated.
+pub(crate) const PARSER_CACHE_VERSION: &str = "v2";
+
+fn versioned_runtime(runtime: &str) -> String {
+    format!("{PARSER_CACHE_VERSION}:{runtime}")
+}
+
 pub(crate) struct CacheWrite {
     pub key: String,
     pub stamp_a: i64,
@@ -87,6 +95,7 @@ impl SessionMetaCache {
         count_loops: bool,
     ) -> Option<Option<SessionInfo>> {
         let loops_flag = i64::from(count_loops);
+        let rt_key = versioned_runtime(runtime);
         let mut stmt = self
             .conn
             .prepare_cached(
@@ -96,7 +105,7 @@ impl SessionMetaCache {
             )
             .ok()?;
         let row: Option<(i64, i64, i64, Option<String>)> = stmt
-            .query_row(params![runtime, key, loops_flag], |r| {
+            .query_row(params![rt_key, key, loops_flag], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })
             .optional()
@@ -118,6 +127,7 @@ impl SessionMetaCache {
             return;
         }
         let loops_flag = i64::from(count_loops);
+        let rt_key = versioned_runtime(runtime);
         let Ok(tx) = self.conn.transaction() else {
             return;
         };
@@ -131,7 +141,7 @@ impl SessionMetaCache {
             };
             for row in rows {
                 let _ = stmt.execute(params![
-                    runtime,
+                    &rt_key,
                     &row.key,
                     loops_flag,
                     row.stamp_a,

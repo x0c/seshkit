@@ -61,7 +61,7 @@ fn nested<'a>(row: &HashMap<u64, Wire<'a>>, number: u64) -> Option<HashMap<u64, 
     }
 }
 
-fn decode(idx: i64, bytes: &[u8]) -> Option<Value> {
+fn decode(idx: i64, bytes: &[u8], is_db_tail: bool) -> Option<Value> {
     let step = fields(bytes)?;
     if !matches!(step.get(&1), Some(Wire::Integer(17))) {
         return None;
@@ -74,6 +74,10 @@ fn decode(idx: i64, bytes: &[u8]) -> Option<Value> {
     if text.is_empty() {
         return None;
     }
+    let http_status = match error.get(&7) {
+        Some(Wire::Integer(code)) if (100..=599).contains(code) => Some(*code),
+        _ => None,
+    };
     let time = nested(&step, 5)
         .and_then(|meta| nested(&meta, 1))
         .and_then(|stamp| {
@@ -87,9 +91,19 @@ fn decode(idx: i64, bytes: &[u8]) -> Option<Value> {
             };
             Some(*sec as f64 + nanos as f64 / 1e9)
         });
-    Some(
-        json!({"step_index":idx,"type":"ERROR_MESSAGE","status":"ERROR","timestamp":time,"error":text}),
-    )
+    let mut val = json!({
+        "step_index": idx,
+        "type": "ERROR_MESSAGE",
+        "status": "ERROR",
+        "timestamp": time,
+        "error": text,
+        "_db_error_record": format!("db:step:{idx}"),
+        "_db_is_tail": is_db_tail,
+    });
+    if let Some(code) = http_status {
+        val["_db_http_status"] = json!(code);
+    }
+    Some(val)
 }
 
 pub(crate) fn companion_path(path: &Path) -> Option<PathBuf> {
@@ -115,12 +129,17 @@ fn read(path: &Path) -> Option<VecDeque<Value>> {
     .ok()?;
     conn.busy_timeout(std::time::Duration::from_millis(200))
         .ok()?;
+    let max_idx: Option<i64> = conn
+        .query_row("SELECT max(idx) FROM steps", [], |r| r.get(0))
+        .ok()
+        .flatten();
     let mut stmt = conn.prepare("SELECT idx,step_payload FROM steps WHERE step_type=17 AND length(step_payload) BETWEEN 1 AND 1048576 ORDER BY idx").ok()?;
     let mut rows = stmt.query([]).ok()?;
     let mut out = VecDeque::new();
     while let Some(row) = rows.next().ok()? {
         if let (Ok(idx), Ok(raw)) = (row.get(0), row.get::<_, Vec<u8>>(1)) {
-            if let Some(decoded) = decode(idx, &raw) {
+            let is_tail = max_idx == Some(idx);
+            if let Some(decoded) = decode(idx, &raw, is_tail) {
                 out.push_back(decoded);
             }
         }
@@ -128,15 +147,19 @@ fn read(path: &Path) -> Option<VecDeque<Value>> {
     Some(out)
 }
 
-pub(crate) fn rows<'a>(path: &Path, bytes: &'a [u8]) -> impl Iterator<Item = Value> + 'a {
+pub fn merge_iter<'a>(
+    path: &Path,
+    source: impl Iterator<Item = Value> + 'a,
+) -> impl Iterator<Item = Value> + 'a {
     let mut errors = read(path).unwrap_or_default();
+    if path.extension().and_then(|e| e.to_str()) == Some("db") {
+        errors.retain(|e| e["_db_is_tail"].as_bool() == Some(true));
+    }
     let indices: HashSet<_> = errors
         .iter()
         .filter_map(|v| v["step_index"].as_i64())
         .collect();
-    let mut native = crate::jsonl::lines(bytes, 0)
-        .filter_map(crate::jsonl::parse)
-        .peekable();
+    let mut native = source.peekable();
     std::iter::from_fn(move || loop {
         let Some(item) = native.peek() else {
             return errors.pop_front();
@@ -159,15 +182,20 @@ pub(crate) fn rows<'a>(path: &Path, bytes: &'a [u8]) -> impl Iterator<Item = Val
     })
 }
 
+pub(crate) fn rows<'a>(path: &Path, bytes: &'a [u8]) -> impl Iterator<Item = Value> + 'a {
+    let parsed = crate::jsonl::lines(bytes, 0).filter_map(crate::jsonl::parse);
+    merge_iter(path, parsed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn decode_only_user_facing_error_field() {
         assert_eq!(
-            decode(3, &[8, 17, 194, 1, 5, 26, 3, 10, 1, b'x']).unwrap()["error"],
+            decode(3, &[8, 17, 194, 1, 5, 26, 3, 10, 1, b'x'], true).unwrap()["error"],
             "x"
         );
-        assert!(decode(3, &[8, 17, 194, 1, 6, 26, 3, 10, 1, b'x']).is_none());
+        assert!(decode(3, &[8, 17, 194, 1, 6, 26, 3, 10, 1, b'x'], true).is_none());
     }
 }

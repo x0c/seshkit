@@ -8,9 +8,10 @@ use rayon::prelude::*;
 use serde_json::Value;
 
 use crate::envelope::ApiError;
+use crate::errors::terminal_error_evidence;
 use crate::models::{
-    clip_chars, display_cwd, effective_session_time, ConversationMessage, SessionInfo,
-    EXCERPT_LIMIT,
+    clip_chars, completion_id_for, display_cwd, effective_session_time, normalize_last_msg_role,
+    ConversationMessage, SessionInfo, EXCERPT_LIMIT, STATUS_ABORTED, STATUS_DONE,
 };
 use crate::parsers::cache::{finalize_session as finalize_cached, CacheWrite, SessionMetaCache};
 use crate::parsers::{
@@ -182,6 +183,47 @@ pub(crate) fn task_complete_error_text(payload: &Value) -> Option<String> {
     None
 }
 
+fn is_codex_activity_entry(entry: &Value) -> bool {
+    let etype = entry.get("type").and_then(Value::as_str).unwrap_or("");
+    let ptype = entry
+        .get("payload")
+        .and_then(|p| p.get("type"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if etype == "event_msg" {
+        return matches!(
+            ptype,
+            "user_message"
+                | "agent_message"
+                | "task_started"
+                | "turn_started"
+                | "task_complete"
+                | "turn_aborted"
+                | "error"
+                | "item_completed"
+        );
+    }
+    if etype == "response_item" {
+        if ptype == "message" {
+            let role = entry
+                .get("payload")
+                .and_then(|p| p.get("role"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            return matches!(role, "user" | "assistant");
+        }
+        return matches!(
+            ptype,
+            "reasoning"
+                | "function_call"
+                | "custom_tool_call"
+                | "function_call_output"
+                | "custom_tool_call_output"
+        );
+    }
+    false
+}
+
 fn parse_session_file_raw(
     path: &Path,
     file_mtime: f64,
@@ -196,10 +238,16 @@ fn parse_session_file_raw(
     let mut first_user = String::new();
     let mut last_user = String::new();
     let mut last_agent = String::new();
+    let mut last_real_agent = String::new();
+    let mut last_real_agent_pos: isize = -1;
     let mut last_user_pos: isize = -1;
     let mut last_agent_pos: isize = -1;
     let mut turn = TurnState::default();
     let mut event_time: Option<f64> = None;
+    let mut terminal_anchor = String::new();
+    let mut terminal_text = String::new();
+    let mut terminal_err_kind = String::new();
+    let mut terminal_err_code = String::new();
 
     for (idx, line) in jsonl::lines(&bytes, 0).enumerate() {
         let Some(entry) = crate::projection::listing_value(line, "codex_list") else {
@@ -238,8 +286,12 @@ fn parse_session_file_raw(
             continue;
         }
 
-        if let Some(ts) = parse_json_timestamp(entry.get("timestamp")) {
-            event_time = Some(event_time.map_or(ts, |cur| cur.max(ts)));
+        // Only advance activity clock on genuine conversation/turn events (not metadata
+        // like thread_settings_applied, token_count, turn_context, developer/system rows).
+        if is_codex_activity_entry(&entry) {
+            if let Some(ts) = parse_json_timestamp(entry.get("timestamp")) {
+                event_time = Some(event_time.map_or(ts, |cur| cur.max(ts)));
+            }
         }
 
         let pos = idx as isize;
@@ -250,14 +302,19 @@ fn parse_session_file_raw(
             }
             last_user = u_txt;
             last_user_pos = pos;
+            // Supersede any prior error-only excerpt with the last real assistant text.
+            last_agent = last_real_agent.clone();
+            last_agent_pos = last_real_agent_pos;
             turn.observe(&entry, true, false);
             continue;
         }
 
         let a_txt = assistant_message_text(&entry);
         if !a_txt.is_empty() {
-            last_agent = a_txt;
+            last_agent = a_txt.clone();
+            last_real_agent = a_txt;
             last_agent_pos = pos;
+            last_real_agent_pos = pos;
             turn.observe(&entry, false, true);
             continue;
         }
@@ -268,32 +325,89 @@ fn parse_session_file_raw(
         if entry_type == "event_msg" {
             if let Some(p) = payload {
                 let pt = p.get("type").and_then(Value::as_str).unwrap_or("");
+                let tid = p
+                    .get("turn_id")
+                    .or_else(|| p.get("id"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| entry.get("timestamp").and_then(Value::as_str));
                 match pt {
+                    "task_started" | "turn_started" | "item_completed" => {
+                        last_agent = last_real_agent.clone();
+                        last_agent_pos = last_real_agent_pos;
+                    }
                     "task_complete" => {
                         if let Some(text) = task_complete_error_text(p) {
-                            last_agent = text;
+                            last_agent = text.clone();
                             last_agent_pos = pos;
-                        } else if let Some(text) = p
-                            .get("last_agent_message")
-                            .and_then(Value::as_str)
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                        {
-                            last_agent = text.to_owned();
-                            last_agent_pos = pos;
+                            terminal_anchor = tid
+                                .map(|t| format!("codex:task_complete_err:{t}"))
+                                .unwrap_or_default();
+                            terminal_text = text;
+                            terminal_err_kind = "provider_error".to_string();
+                            terminal_err_code = p
+                                .get("error")
+                                .and_then(|e| e.get("code").or_else(|| e.get("codex_error_info")))
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                        } else {
+                            let body = p
+                                .get("last_agent_message")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty());
+                            if let Some(text) = body {
+                                last_agent = text.to_owned();
+                                last_real_agent = text.to_owned();
+                                last_agent_pos = pos;
+                                last_real_agent_pos = pos;
+                            }
+                            terminal_anchor = tid
+                                .map(|t| format!("codex:task_complete:{t}"))
+                                .unwrap_or_default();
+                            terminal_text = body.unwrap_or(&last_real_agent).to_string();
+                            terminal_err_kind.clear();
+                            terminal_err_code.clear();
                         }
                     }
-                    "turn_aborted" | "error" => {
-                        if let Some(msg) = p
+                    "turn_aborted" => {
+                        let reason = p
+                            .get("reason")
+                            .or_else(|| p.get("message"))
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or("");
+                        terminal_anchor = tid
+                            .map(|t| format!("codex:turn_aborted:{t}"))
+                            .unwrap_or_default();
+                        terminal_text = reason.to_string();
+                        terminal_err_kind = "turn_aborted".to_string();
+                        terminal_err_code.clear();
+                    }
+                    "error" => {
+                        let msg = p
                             .get("message")
                             .or_else(|| p.get("reason"))
                             .and_then(Value::as_str)
                             .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                        {
-                            last_agent = msg.to_string();
+                            .filter(|s| !s.is_empty());
+                        if let Some(m) = msg {
+                            last_agent = m.to_string();
                             last_agent_pos = pos;
+                            terminal_text = m.to_string();
+                        } else {
+                            terminal_text.clear();
                         }
+                        terminal_anchor =
+                            tid.map(|t| format!("codex:error:{t}")).unwrap_or_default();
+                        terminal_err_kind = "error".to_string();
+                        terminal_err_code = p
+                            .get("codex_error_info")
+                            .or_else(|| p.get("code"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
                     }
                     _ => {}
                 }
@@ -309,14 +423,37 @@ fn parse_session_file_raw(
     let native_title = index.get(&id).cloned();
 
     let status_tag = turn.status_tag();
+    let completion_id = if status_tag == STATUS_DONE || status_tag == STATUS_ABORTED {
+        let anchor = if !terminal_anchor.is_empty() {
+            terminal_anchor.clone()
+        } else {
+            turn.turn_id()
+                .map(|t| format!("codex:turn:{t}"))
+                .unwrap_or_default()
+        };
+        completion_id_for(status_tag, &anchor, &terminal_text)
+    } else {
+        String::new()
+    };
+    let (terminal_error_kind, terminal_error_retryable) = terminal_error_evidence(
+        status_tag,
+        "codex",
+        &terminal_err_kind,
+        &terminal_err_code,
+        &terminal_text,
+    );
 
-    let last_msg_role = if last_user_pos > last_agent_pos {
-        Some("user".to_string())
+    let raw_role = if last_user_pos > last_agent_pos {
+        Some("user")
     } else if last_agent_pos > last_user_pos {
-        Some("assistant".to_string())
+        Some("assistant")
     } else {
         None
     };
+    let clipped_first = clip_chars(&first_user, EXCERPT_LIMIT);
+    let clipped_user = clip_chars(&last_user, EXCERPT_LIMIT);
+    let clipped_agent = clip_chars(&last_agent, EXCERPT_LIMIT);
+    let last_msg_role = normalize_last_msg_role(raw_role, &clipped_user, &clipped_agent);
 
     let (mtime, time_source) = effective_session_time(file_mtime, event_time);
     let short_id: String = id.chars().take(8).collect();
@@ -350,12 +487,16 @@ fn parse_session_file_raw(
         status_tag: status_tag.to_string(),
         live: false,
         pid: None,
-        first_user_msg: clip_chars(&first_user, EXCERPT_LIMIT),
-        last_user_msg: clip_chars(&last_user, EXCERPT_LIMIT),
-        last_agent_msg: clip_chars(&last_agent, EXCERPT_LIMIT),
+        first_user_msg: clipped_first,
+        last_user_msg: clipped_user,
+        last_agent_msg: clipped_agent,
         last_msg_role,
         path: path.to_string_lossy().to_string(),
         loop_count,
+        completion_id,
+        terminal_error_kind,
+        terminal_error_retryable,
+        superseded_by: None,
     })
 }
 

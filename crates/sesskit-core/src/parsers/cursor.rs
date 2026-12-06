@@ -147,7 +147,7 @@ fn parse_chat_raw(dir: &Path, home: &Path) -> Option<SessionInfo> {
     let prompts = prompt_history(dir);
     let first = prompts.last().map(String::as_str).unwrap_or("");
     let last = prompts.first().map(String::as_str).unwrap_or("");
-    let native_title = meta["title"]
+    let mut native_title = meta["title"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -164,6 +164,32 @@ fn parse_chat_raw(dir: &Path, home: &Path) -> Option<SessionInfo> {
             .ok()?;
         if !has_rows {
             return None;
+        }
+        // Recover native title from store.db meta table for store-only CLI sessions.
+        if let Ok(raw_meta) = conn.query_row("SELECT value FROM meta WHERE key = '0'", [], |r| {
+            r.get::<_, String>(0)
+        }) {
+            let decoded = if raw_meta.trim().starts_with('{') {
+                serde_json::from_str::<Value>(&raw_meta).ok()
+            } else {
+                // Hex-encoded UTF-8 JSON stored by Cursor CLI.
+                let hex_bytes: Option<Vec<u8>> = raw_meta.len().is_multiple_of(2).then(|| {
+                    (0..raw_meta.len())
+                        .step_by(2)
+                        .filter_map(|i| u8::from_str_radix(&raw_meta[i..i + 2], 16).ok())
+                        .collect()
+                });
+                hex_bytes.and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            };
+            if let Some(name) = decoded
+                .as_ref()
+                .and_then(|v| v.get("name"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != "New Agent")
+            {
+                native_title = Some(name.to_string());
+            }
         }
     }
     let (file_mtime, meta_bytes) = file_mtime_and_size(&dir.join("meta.json"))?;
@@ -216,6 +242,12 @@ fn parse_chat_raw(dir: &Path, home: &Path) -> Option<SessionInfo> {
         last_msg_role: (!last.is_empty()).then(|| "user".into()),
         path: path.to_string_lossy().into_owned(),
         loop_count: None,
+        // Cursor list heuristic `STATUS_DONE` has no native terminal anchor; keep
+        // `completion_id` empty so downstream notifications never false-fire.
+        completion_id: String::new(),
+        terminal_error_kind: None,
+        terminal_error_retryable: None,
+        superseded_by: None,
     })
 }
 

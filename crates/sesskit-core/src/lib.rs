@@ -8,6 +8,7 @@ pub mod activity;
 pub mod commands;
 pub mod describe;
 pub mod envelope;
+pub mod errors;
 pub mod jsonl;
 pub mod liveness;
 pub mod loops;

@@ -9,9 +9,11 @@ use serde_json::Value;
 
 use crate::activity::{Event, Kind, Record};
 use crate::envelope::ApiError;
+use crate::errors::terminal_error_evidence;
 use crate::models::{
-    clip_chars, display_cwd, effective_session_time, ConversationMessage, SessionInfo,
-    EXCERPT_LIMIT, STATUS_ABORTED, STATUS_DONE, STATUS_NONE, STATUS_PENDING,
+    clip_chars, completion_id_for, display_cwd, effective_session_time, normalize_last_msg_role,
+    ConversationMessage, SessionInfo, EXCERPT_LIMIT, STATUS_ABORTED, STATUS_DONE, STATUS_NONE,
+    STATUS_PENDING,
 };
 use crate::parsers::cache::{finalize_session, CacheWrite, SessionMetaCache};
 use crate::parsers::{
@@ -365,6 +367,8 @@ fn parse_session_file_raw(
     let mut last_role: Option<&str> = None;
     let mut last_stop_reason: Option<String> = None;
     let mut last_assistant_has_text = false;
+    let mut last_assistant_anchor = String::new();
+    let mut last_assistant_err = String::new();
     let mut event_time: Option<f64> = None;
 
     for (idx, item) in branch.iter().enumerate() {
@@ -386,12 +390,14 @@ fn parse_session_file_raw(
                 last_user = text;
                 last_user_pos = pos;
                 newest_content_pos = pos;
+                last_role = Some("user");
+                last_stop_reason = None;
+                last_assistant_err.clear();
             }
-            last_role = Some("user");
         } else if role == "assistant" {
             newest_assistant_pos = pos;
             let text = extract_content_text(msg.get("content"));
-            let stop_reason = msg
+            let mut stop_reason = msg
                 .get("stopReason")
                 .and_then(Value::as_str)
                 .map(|s| s.trim().to_string())
@@ -401,6 +407,20 @@ fn parse_session_file_raw(
                 .and_then(Value::as_str)
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
+            if error_msg.is_some() && !matches!(stop_reason.as_deref(), Some("error" | "aborted")) {
+                stop_reason = Some("error".to_string());
+            }
+
+            let entry_id = item
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| item.get("timestamp").map(Value::to_string))
+                .unwrap_or_else(|| format!("idx:{idx}"));
+            last_assistant_anchor =
+                format!("pi:{entry_id}:{}", stop_reason.as_deref().unwrap_or("none"));
+            last_assistant_err = error_msg.clone().unwrap_or_default();
 
             if !text.is_empty() {
                 last_agent = text;
@@ -430,10 +450,10 @@ fn parse_session_file_raw(
         }
     }
 
-    let last_msg_role = if last_user_pos > last_agent_pos {
-        Some("user".to_string())
+    let raw_role = if last_user_pos > last_agent_pos {
+        Some("user")
     } else if last_agent_pos > last_user_pos {
-        Some("assistant".to_string())
+        Some("assistant")
     } else {
         None
     };
@@ -455,6 +475,21 @@ fn parse_session_file_raw(
         Some("stop") if last_role == Some("assistant") && last_assistant_has_text => STATUS_DONE,
         _ => STATUS_NONE,
     };
+
+    let tail_text = if status_tag == STATUS_ABORTED && !last_assistant_err.is_empty() {
+        last_assistant_err.as_str()
+    } else {
+        last_agent.as_str()
+    };
+    let completion_id = completion_id_for(status_tag, &last_assistant_anchor, tail_text);
+    let err_kind_hint = last_stop_reason.as_deref().unwrap_or("");
+    let (terminal_error_kind, terminal_error_retryable) =
+        terminal_error_evidence(status_tag, "pi", err_kind_hint, "", tail_text);
+
+    let clipped_first = clip_chars(&first_user, EXCERPT_LIMIT);
+    let clipped_user = clip_chars(&last_user, EXCERPT_LIMIT);
+    let clipped_agent = clip_chars(&last_agent, EXCERPT_LIMIT);
+    let last_msg_role = normalize_last_msg_role(raw_role, &clipped_user, &clipped_agent);
 
     let (mtime, time_source) = effective_session_time(file_mtime, event_time);
     let short_id: String = session_id.chars().take(12).collect();
@@ -508,12 +543,16 @@ fn parse_session_file_raw(
         status_tag: status_tag.to_string(),
         live: false,
         pid: None,
-        first_user_msg: clip_chars(&first_user, EXCERPT_LIMIT),
-        last_user_msg: clip_chars(&last_user, EXCERPT_LIMIT),
-        last_agent_msg: clip_chars(&last_agent, EXCERPT_LIMIT),
+        first_user_msg: clipped_first,
+        last_user_msg: clipped_user,
+        last_agent_msg: clipped_agent,
         last_msg_role,
         path: path.to_string_lossy().to_string(),
         loop_count,
+        completion_id,
+        terminal_error_kind,
+        terminal_error_retryable,
+        superseded_by: None,
     })
 }
 

@@ -7,9 +7,11 @@ use rayon::prelude::*;
 use serde_json::Value;
 
 use crate::envelope::ApiError;
+use crate::errors::terminal_error_evidence;
 use crate::models::{
-    clip_chars, display_cwd, effective_session_time, ConversationMessage, SessionInfo,
-    EXCERPT_LIMIT, STATUS_ABORTED, STATUS_DONE, STATUS_NONE, STATUS_PENDING,
+    clip_chars, completion_id_for, display_cwd, effective_session_time, normalize_last_msg_role,
+    ConversationMessage, SessionInfo, EXCERPT_LIMIT, STATUS_ABORTED, STATUS_DONE, STATUS_NONE,
+    STATUS_PENDING,
 };
 use crate::parsers::cache::{finalize_session, CacheWrite, SessionMetaCache};
 use crate::parsers::{
@@ -124,24 +126,52 @@ pub(crate) fn system_error_text(entry: &Value) -> Option<String> {
     if entry.get("type").and_then(Value::as_str) != Some("system") {
         return None;
     }
-    let subtype = entry.get("subtype").and_then(Value::as_str).unwrap_or("");
-    if subtype != "api_error" && subtype != "error" {
-        return None;
-    }
     if let Some(err_obj) = entry.get("error").and_then(Value::as_object) {
-        if let Some(msg) = err_obj.get("message").and_then(Value::as_str) {
-            let t = msg.trim();
-            if !t.is_empty() {
-                return Some(t.to_string());
+        for key in ["formatted", "message", "error"] {
+            if let Some(msg) = err_obj.get(key).and_then(Value::as_str) {
+                let t = msg.trim();
+                if !t.is_empty() {
+                    return Some(t.to_string());
+                }
             }
         }
+    } else if let Some(err_str) = entry.get("error").and_then(Value::as_str) {
+        let t = err_str.trim();
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
     }
-    entry
-        .get("content")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+    let subtype = entry.get("subtype").and_then(Value::as_str).unwrap_or("");
+    if subtype == "api_error" || subtype == "error" {
+        return entry
+            .get("content")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+    }
+    None
+}
+
+fn is_claude_session_limit_text(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("you've hit your session limit")
+        || lower.contains("you’ve hit your session limit")
+        || lower.contains("hit your limit")
+}
+
+fn has_tool_result_part(content: Option<&Value>) -> bool {
+    content.and_then(Value::as_array).is_some_and(|arr| {
+        arr.iter()
+            .any(|p| p.get("type").and_then(Value::as_str) == Some("tool_result"))
+    })
+}
+
+fn has_tool_use_part(content: Option<&Value>) -> bool {
+    content.and_then(Value::as_array).is_some_and(|arr| {
+        arr.iter()
+            .any(|p| p.get("type").and_then(Value::as_str) == Some("tool_use"))
+    })
 }
 
 fn parse_session_file_raw(
@@ -155,15 +185,22 @@ fn parse_session_file_raw(
     let mut session_id: Option<String> = None;
     let mut cwd = String::new();
     let mut native_title: Option<String> = None;
+    let mut ai_title: Option<String> = None;
+    let mut superseded_by: Option<String> = None;
     let mut first_user = String::new();
     let mut last_user = String::new();
     let mut last_agent = String::new();
+    let mut last_real_agent = String::new();
     let mut last_user_pos: isize = -1;
     let mut last_agent_pos: isize = -1;
     let mut last_role: Option<&str> = None;
     let mut last_stop_reason: Option<String> = None;
+    let mut last_stop_reason_present = false;
     let mut last_is_error = false;
     let mut last_interrupted = false;
+    let mut continued_after_assistant = false;
+    let mut terminal_anchor = String::new();
+    let mut terminal_text = String::new();
     let mut event_time: Option<f64> = None;
 
     for (idx, line) in jsonl::lines(&bytes, 0).enumerate() {
@@ -198,6 +235,17 @@ fn parse_session_file_raw(
         }
 
         let entry_type = entry.get("type").and_then(Value::as_str).unwrap_or("");
+        if entry_type == "continued-in" {
+            if let Some(next_id) = entry
+                .get("continuedInSessionId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                superseded_by = Some(next_id.to_string());
+            }
+            continue;
+        }
         if entry_type == "custom-title" {
             if let Some(t) = entry
                 .get("customTitle")
@@ -206,6 +254,17 @@ fn parse_session_file_raw(
                 .filter(|s| !s.is_empty())
             {
                 native_title = Some(t.to_string());
+            }
+            continue;
+        }
+        if entry_type == "ai-title" {
+            if let Some(t) = entry
+                .get("aiTitle")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                ai_title = Some(t.to_string());
             }
             continue;
         }
@@ -225,12 +284,27 @@ fn parse_session_file_raw(
             event_time = Some(event_time.map_or(ts, |cur| cur.max(ts)));
         }
 
+        let native_id = entry
+            .get("uuid")
+            .or_else(|| entry.get("id"))
+            .or_else(|| entry.get("timestamp"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let pos = idx as isize;
         if let Some(err_text) = system_error_text(&entry) {
-            last_agent = err_text;
+            last_agent = err_text.clone();
             last_agent_pos = pos;
             last_is_error = true;
+            last_interrupted = false;
             last_role = Some("assistant");
+            continued_after_assistant = false;
+            terminal_anchor = if !native_id.is_empty() {
+                format!("claude:sys_error:{native_id}")
+            } else {
+                format!("claude:sys_error:line:{idx}")
+            };
+            terminal_text = err_text;
             continue;
         }
 
@@ -240,9 +314,11 @@ fn parse_session_file_raw(
             }
             last_user = text.to_owned();
             last_user_pos = pos;
+            last_agent = last_real_agent.clone();
             last_role = Some("user");
             last_is_error = false;
             last_interrupted = false;
+            continued_after_assistant = false;
             continue;
         }
         if entry_type == "user" {
@@ -254,9 +330,17 @@ fn parse_session_file_raw(
             if matches!(origin_kind, Some(k) if k != "human") {
                 continue;
             }
-            let text = extract_text(entry.get("message").and_then(|m| m.get("content")));
+            let content = entry.get("message").and_then(|m| m.get("content"));
+            let text = extract_text(content);
             if is_interrupted_marker(&text) {
                 last_interrupted = true;
+                continued_after_assistant = false;
+                terminal_anchor = if !native_id.is_empty() {
+                    format!("claude:interrupted:{native_id}")
+                } else {
+                    format!("claude:interrupted:line:{idx}")
+                };
+                terminal_text = text;
                 continue;
             }
             if !text.is_empty() {
@@ -265,7 +349,13 @@ fn parse_session_file_raw(
                 }
                 last_user = text;
                 last_user_pos = pos;
+                last_agent = last_real_agent.clone();
                 last_role = Some("user");
+                last_is_error = false;
+                last_interrupted = false;
+                continued_after_assistant = false;
+            } else if has_tool_result_part(content) {
+                continued_after_assistant = true;
                 last_is_error = false;
                 last_interrupted = false;
             }
@@ -274,19 +364,63 @@ fn parse_session_file_raw(
                 continue;
             };
             let is_api_err = entry.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true);
-            let text = extract_text(msg.get("content"));
+            let content = msg.get("content");
+            let text = extract_text(content);
+            let has_tool_use = has_tool_use_part(content);
+            let stop_present = msg.contains_key("stop_reason");
             let stop_reason = msg
                 .get("stop_reason")
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            if !text.is_empty() {
-                last_agent = text;
+            let is_limit = !text.is_empty() && is_claude_session_limit_text(&text);
+
+            if is_api_err || is_limit {
+                let err_body = if !text.is_empty() {
+                    text
+                } else {
+                    entry
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("API request failed")
+                        .to_string()
+                };
+                last_agent = err_body.clone();
                 last_agent_pos = pos;
+                last_role = Some("assistant");
+                last_stop_reason = stop_reason;
+                last_stop_reason_present = stop_present;
+                last_is_error = true;
+                last_interrupted = false;
+                continued_after_assistant = false;
+                terminal_anchor = if !native_id.is_empty() {
+                    format!("claude:error:{native_id}")
+                } else {
+                    format!("claude:error:line:{idx}")
+                };
+                terminal_text = err_body;
+            } else if !text.is_empty() {
+                last_agent = text.clone();
+                last_real_agent = text.clone();
+                last_agent_pos = pos;
+                last_role = Some("assistant");
+                last_stop_reason = stop_reason;
+                last_stop_reason_present = stop_present;
+                last_is_error = false;
+                last_interrupted = false;
+                continued_after_assistant = has_tool_use;
+                terminal_anchor = if !native_id.is_empty() {
+                    format!("claude:done:{native_id}")
+                } else {
+                    format!("claude:done:line:{idx}")
+                };
+                terminal_text = text;
+            } else if has_tool_use {
+                continued_after_assistant = true;
+                last_is_error = false;
+                last_interrupted = false;
             }
-            last_role = Some("assistant");
-            last_stop_reason = stop_reason;
-            last_is_error = is_api_err;
-            last_interrupted = false;
         }
     }
 
@@ -304,28 +438,41 @@ fn parse_session_file_raw(
         return None;
     }
 
+    let native_title = native_title.or(ai_title);
     let status_tag = if last_is_error || last_interrupted {
         STATUS_ABORTED
     } else if last_role == Some("user") {
         STATUS_PENDING
     } else if last_role == Some("assistant")
-        && matches!(
-            last_stop_reason.as_deref(),
-            Some("end_turn" | "stop_sequence")
-        )
+        && !continued_after_assistant
+        && (last_stop_reason.as_deref() == Some("end_turn")
+            || (!last_stop_reason_present && !last_real_agent.is_empty()))
     {
         STATUS_DONE
     } else {
         STATUS_NONE
     };
 
-    let last_msg_role = if last_user_pos > last_agent_pos {
-        Some("user".to_string())
+    let completion_id = completion_id_for(status_tag, &terminal_anchor, &terminal_text);
+    let err_kind_hint = if last_interrupted {
+        "user_interrupt"
+    } else {
+        ""
+    };
+    let (terminal_error_kind, terminal_error_retryable) =
+        terminal_error_evidence(status_tag, "claude", err_kind_hint, "", &terminal_text);
+
+    let raw_role = if last_user_pos > last_agent_pos {
+        Some("user")
     } else if last_agent_pos > last_user_pos {
-        Some("assistant".to_string())
+        Some("assistant")
     } else {
         None
     };
+    let clipped_first = clip_chars(&first_user, EXCERPT_LIMIT);
+    let clipped_user = clip_chars(&last_user, EXCERPT_LIMIT);
+    let clipped_agent = clip_chars(&last_agent, EXCERPT_LIMIT);
+    let last_msg_role = normalize_last_msg_role(raw_role, &clipped_user, &clipped_agent);
 
     let (mtime, time_source) = effective_session_time(file_mtime, event_time);
     let short_id: String = id.chars().take(8).collect();
@@ -359,12 +506,16 @@ fn parse_session_file_raw(
         status_tag: status_tag.to_string(),
         live: false,
         pid: None,
-        first_user_msg: clip_chars(&first_user, EXCERPT_LIMIT),
-        last_user_msg: clip_chars(&last_user, EXCERPT_LIMIT),
-        last_agent_msg: clip_chars(&last_agent, EXCERPT_LIMIT),
+        first_user_msg: clipped_first,
+        last_user_msg: clipped_user,
+        last_agent_msg: clipped_agent,
         last_msg_role,
         path: path.to_string_lossy().to_string(),
         loop_count,
+        completion_id,
+        terminal_error_kind,
+        terminal_error_retryable,
+        superseded_by,
     })
 }
 

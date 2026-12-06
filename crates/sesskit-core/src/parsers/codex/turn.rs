@@ -45,19 +45,37 @@ impl TurnState {
                 self.bound_turn = id.is_some();
             }
         } else if matches!(native, Some("task_complete" | "turn_aborted" | "error")) {
-            if self.bound_turn && self.other_turn(id) {
+            // Only reject a mismatched turn_id while an active turn is currently bound.
+            // Once a turn has already reached Completed/Aborted, a subsequent turn's
+            // terminal record (even without an intervening task_started in tail) is accepted.
+            if self.bound_turn
+                && matches!(self.status, Status::Started | Status::Prompt)
+                && self.other_turn(id)
+            {
                 return false;
             }
             if let Some(id) = id {
                 self.turn_id = Some(id.to_owned());
             }
+            self.bound_turn = false;
             self.status = if terminal_kind(entry) == Some("completed") {
                 Status::Completed
             } else {
                 Status::Aborted
             };
+        } else if native == Some("item_completed")
+            && matches!(self.status, Status::Completed | Status::Aborted)
+            && (id.is_none() || self.other_turn(id))
+        {
+            // A modern item_completed belonging to a new turn invalidates prior terminal status.
+            self.status = Status::Started;
+            if let Some(id) = id {
+                self.turn_id = Some(id.to_owned());
+                self.bound_turn = true;
+            }
         } else if assistant_text
             && (self.status == Status::Prompt
+                || matches!(self.status, Status::Completed | Status::Aborted)
                 || (!self.bound_turn && self.status != Status::Started))
         {
             // Unbound text cannot extend earlier terminal evidence to a new
@@ -67,6 +85,10 @@ impl TurnState {
             self.bound_turn = false;
         }
         true
+    }
+
+    pub(crate) fn turn_id(&self) -> Option<&str> {
+        self.turn_id.as_deref()
     }
 
     fn other_turn(&self, id: Option<&str>) -> bool {

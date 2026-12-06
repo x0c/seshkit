@@ -8,9 +8,10 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::envelope::ApiError;
+use crate::errors::terminal_error_evidence;
 use crate::models::{
-    clip_chars, display_cwd, effective_session_time, ConversationMessage, SessionInfo,
-    EXCERPT_LIMIT, STATUS_ABORTED, STATUS_DONE, STATUS_NONE, STATUS_PENDING,
+    clip_chars, completion_id_for, display_cwd, normalize_last_msg_role, ConversationMessage,
+    SessionInfo, EXCERPT_LIMIT, STATUS_ABORTED, STATUS_DONE, STATUS_NONE, STATUS_PENDING,
 };
 use crate::parsers::cache::{finalize_session, fnv1a_bytes, CacheWrite, SessionMetaCache};
 use crate::parsers::{cwd_exists, RuntimeParser, ScanOptions};
@@ -191,6 +192,22 @@ pub(crate) fn extract_v2_text(data: &Value) -> String {
     String::new()
 }
 
+fn column_exists(conn: &Connection, table: &str, col: &str) -> bool {
+    let sql = format!("PRAGMA table_info({table})");
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return false;
+    };
+    let Ok(mut rows) = stmt.query([]) else {
+        return false;
+    };
+    while let Ok(Some(row)) = rows.next() {
+        if row.get::<_, String>(1).ok().as_deref() == Some(col) {
+            return true;
+        }
+    }
+    false
+}
+
 fn scan_v2_db(
     db_path: &Path,
     conn: &Connection,
@@ -208,7 +225,12 @@ fn scan_v2_db(
     } else {
         ""
     };
-    let mut sql = format!("SELECT id,title,directory,time_updated FROM session_v2 s WHERE (parent_id IS NULL OR parent_id=''){legacy}");
+    let archived_filter = if column_exists(conn, "session_v2", "time_archived") {
+        " AND s.time_archived IS NULL"
+    } else {
+        ""
+    };
+    let mut sql = format!("SELECT id,title,directory,time_updated FROM session_v2 s WHERE (parent_id IS NULL OR parent_id=''){archived_filter}{legacy}");
     let param = if let Some(id) = exact {
         sql.push_str(" AND s.id=?1");
         rusqlite::types::Value::Text(id.to_owned())
@@ -261,10 +283,16 @@ fn scan_v2_db(
 
     let mut msg_stmt = conn
         .prepare(
-            "SELECT type, data, time_created FROM session_message \
+            "SELECT id, type, data, time_created FROM session_message \
              WHERE session_id = ?1 ORDER BY seq ASC, id ASC",
         )
         .map_err(|e| e.to_string())?;
+    let mut agg_stmt = conn
+        .prepare(
+            "SELECT COUNT(*), COALESCE(MAX(time_updated), 0), COALESCE(MAX(seq), 0) \
+             FROM session_message WHERE session_id = ?1",
+        )
+        .ok();
 
     let now_sec = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -289,10 +317,30 @@ fn scan_v2_db(
         } else {
             String::new()
         };
+        let (msg_cnt, msg_max_upd, msg_max_seq) = if cacheable {
+            agg_stmt
+                .as_mut()
+                .and_then(|s| {
+                    s.query_row([&meta.id], |r| {
+                        Ok((
+                            r.get::<_, i64>(0).unwrap_or(0),
+                            r.get::<_, i64>(1).unwrap_or(0),
+                            r.get::<_, i64>(2).unwrap_or(0),
+                        ))
+                    })
+                    .ok()
+                })
+                .unwrap_or((0, 0, 0))
+        } else {
+            (0, 0, 0)
+        };
         let stamp_b = if cacheable {
             fnv1a_bytes(&[
                 meta.title.as_deref().unwrap_or("").as_bytes(),
                 meta.cwd.as_bytes(),
+                &msg_cnt.to_le_bytes(),
+                &msg_max_upd.to_le_bytes(),
+                &msg_max_seq.to_le_bytes(),
             ])
         } else {
             0
@@ -311,11 +359,15 @@ fn scan_v2_db(
         let mut first_user = String::new();
         let mut last_user = String::new();
         let mut last_agent = String::new();
+        let mut last_real_agent = String::new();
+        let mut last_real_agent_pos: isize = -1;
         let mut last_user_pos: isize = -1;
         let mut last_agent_pos: isize = -1;
         let mut last_role: Option<&str> = None;
         let mut last_finish: Option<String> = None;
         let mut last_had_error = false;
+        let mut last_assistant_id = String::new();
+        let mut last_err_text = String::new();
         let mut event_time: Option<f64> = None;
         let mut size_bytes: u64 = 0;
         let mut loop_count: u64 = 0;
@@ -325,19 +377,25 @@ fn scan_v2_db(
         let mut idx = 0usize;
         while let Some(row) = mrows.next().map_err(|e| e.to_string())? {
             idx += 1;
-            let row_type = row
+            let row_id = row
                 .get_ref(0)
                 .ok()
                 .and_then(|v| v.as_str().ok())
+                .unwrap_or("")
+                .to_string();
+            let row_type = row
+                .get_ref(1)
+                .ok()
+                .and_then(|v| v.as_str().ok())
                 .unwrap_or("");
-            let raw = row.get_ref(1).map_err(|e| e.to_string())?;
+            let raw = row.get_ref(2).map_err(|e| e.to_string())?;
             let raw_data = match raw {
                 rusqlite::types::ValueRef::Text(data) | rusqlite::types::ValueRef::Blob(data) => {
                     data
                 }
                 _ => continue,
             };
-            let tc = row.get::<_, Option<i64>>(2).map_err(|e| e.to_string())?;
+            let tc = row.get::<_, Option<i64>>(3).map_err(|e| e.to_string())?;
             size_bytes += raw_data.len() as u64;
             if let Some(t) = tc {
                 let ts = if t > 1_000_000_000_000 {
@@ -361,6 +419,11 @@ fn scan_v2_db(
             if role == "user" || row_type == "user" {
                 idle_failed = false;
                 last_finish = None;
+                last_role = Some("user");
+                last_had_error = false;
+                last_err_text.clear();
+                last_agent = last_real_agent.clone();
+                last_agent_pos = last_real_agent_pos;
                 let text = extract_v2_text(&data);
                 if !text.is_empty() {
                     if first_user.is_empty() {
@@ -368,8 +431,6 @@ fn scan_v2_db(
                     }
                     last_user = text;
                     last_user_pos = pos;
-                    last_role = Some("user");
-                    last_had_error = false;
                 }
             } else if role == "assistant" || row_type == "assistant" {
                 idle_failed = false;
@@ -382,8 +443,10 @@ fn scan_v2_db(
                     .and_then(Value::as_str)
                     .map(str::to_string);
                 if !text.is_empty() {
-                    last_agent = text;
+                    last_agent = text.clone();
+                    last_real_agent = text;
                     last_agent_pos = pos;
+                    last_real_agent_pos = pos;
                 } else if let Some(ref et) = err_txt {
                     last_agent = et.clone();
                     last_agent_pos = pos;
@@ -391,10 +454,12 @@ fn scan_v2_db(
                 last_role = Some("assistant");
                 last_finish = finish;
                 last_had_error = crate::opencode_list::json_truthy(data.get("error"));
+                last_assistant_id = row_id;
+                last_err_text = err_txt.unwrap_or_default();
             }
         }
 
-        if first_user.is_empty() {
+        if first_user.is_empty() && meta.title.is_none() {
             if cacheable && cache.is_some() {
                 pending_writes.push(CacheWrite {
                     key: cache_key,
@@ -429,15 +494,42 @@ fn scan_v2_db(
             status_tag
         };
 
-        let last_msg_role = if last_user_pos > last_agent_pos {
-            Some("user".to_string())
+        let anchor = if !last_assistant_id.is_empty() {
+            format!(
+                "opencode:v2:{last_assistant_id}:{}:{}",
+                last_finish.as_deref().unwrap_or(""),
+                u8::from(idle_failed)
+            )
+        } else {
+            String::new()
+        };
+        let tail_text = if status_tag == STATUS_ABORTED && !last_err_text.is_empty() {
+            last_err_text.as_str()
+        } else {
+            last_agent.as_str()
+        };
+        let completion_id = completion_id_for(status_tag, &anchor, tail_text);
+        let (terminal_error_kind, terminal_error_retryable) = terminal_error_evidence(
+            status_tag,
+            "opencode",
+            last_finish.as_deref().unwrap_or(""),
+            "",
+            tail_text,
+        );
+
+        let raw_role = if last_user_pos > last_agent_pos {
+            Some("user")
         } else if last_agent_pos > last_user_pos {
-            Some("assistant".to_string())
+            Some("assistant")
         } else {
             None
         };
+        let clipped_first = clip_chars(&first_user, EXCERPT_LIMIT);
+        let clipped_user = clip_chars(&last_user, EXCERPT_LIMIT);
+        let clipped_agent = clip_chars(&last_agent, EXCERPT_LIMIT);
+        let last_msg_role = normalize_last_msg_role(raw_role, &clipped_user, &clipped_agent);
 
-        let (mtime, time_source) = effective_session_time(meta.time_updated, event_time);
+        let (mtime, time_source) = (meta.time_updated, "db_time_updated");
         let short_id: String = meta.id.chars().take(12).collect();
         let fallback_title: String = meta
             .title
@@ -465,12 +557,16 @@ fn scan_v2_db(
             status_tag: status_tag.to_string(),
             live: false,
             pid: None,
-            first_user_msg: clip_chars(&first_user, EXCERPT_LIMIT),
-            last_user_msg: clip_chars(&last_user, EXCERPT_LIMIT),
-            last_agent_msg: clip_chars(&last_agent, EXCERPT_LIMIT),
+            first_user_msg: clipped_first,
+            last_user_msg: clipped_user,
+            last_agent_msg: clipped_agent,
             last_msg_role,
             path: db_path.to_string_lossy().to_string(),
             loop_count: Some(loop_count),
+            completion_id,
+            terminal_error_kind,
+            terminal_error_retryable,
+            superseded_by: None,
         };
         if cacheable && cache.is_some() {
             let payload = serde_json::to_string(&info).ok();
@@ -499,14 +595,25 @@ fn scan_v1_db(
     if !table_exists(conn, "session") || !table_exists(conn, "message") {
         return Ok(Vec::new());
     }
-    let (sql, param) = if let Some(id) = exact {
-        ("SELECT id, title, directory, time_updated FROM session WHERE id=?1 AND (parent_id IS NULL OR parent_id='')",
-         rusqlite::types::Value::Text(id.to_owned()))
+    let archived_filter = if column_exists(conn, "session", "time_archived") {
+        " AND time_archived IS NULL"
     } else {
-        ("SELECT id, title, directory, time_updated FROM session WHERE (parent_id IS NULL OR parent_id='') ORDER BY time_updated DESC LIMIT ?1",
-         rusqlite::types::Value::Integer(opts.limit.saturating_mul(4).max(40).min(i64::MAX as usize) as i64))
+        ""
     };
-    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let (sql, param) = if let Some(id) = exact {
+        (
+            format!("SELECT id, title, directory, time_updated FROM session WHERE id=?1 AND (parent_id IS NULL OR parent_id=''){archived_filter}"),
+            rusqlite::types::Value::Text(id.to_owned()),
+        )
+    } else {
+        (
+            format!("SELECT id, title, directory, time_updated FROM session WHERE (parent_id IS NULL OR parent_id=''){archived_filter} ORDER BY time_updated DESC LIMIT ?1"),
+            rusqlite::types::Value::Integer(
+                opts.limit.saturating_mul(4).max(40).min(i64::MAX as usize) as i64,
+            ),
+        )
+    };
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
 
     let mut sessions = Vec::new();
     let has_part = table_exists(conn, "part");
@@ -585,11 +692,15 @@ fn scan_v1_db(
         let mut first_user = String::new();
         let mut last_user = String::new();
         let mut last_agent = String::new();
+        let mut last_real_agent = String::new();
+        let mut last_real_agent_pos: isize = -1;
         let mut last_user_pos: isize = -1;
         let mut last_agent_pos: isize = -1;
         let mut last_role: Option<&str> = None;
         let mut last_finish: Option<String> = None;
         let mut last_had_error = false;
+        let mut last_assistant_id = String::new();
+        let mut last_err_text = String::new();
         let mut event_time: Option<f64> = None;
         let mut size_bytes: u64 = 0;
         let mut loop_count: u64 = 0;
@@ -621,21 +732,26 @@ fn scan_v1_db(
             };
             let role = msg.get("role").and_then(Value::as_str).unwrap_or("");
             let mut texts = Vec::new();
+            let mut has_non_empty_part = false;
             if let Some(ref mut ps) = part_stmt {
                 if let Ok(prows) = ps.query_map([&mid], |r| r.get::<_, Option<String>>(0)) {
                     for pdata in prows.flatten().flatten() {
                         size_bytes += pdata.len() as u64;
-                        if !pdata.contains("\"text\"") {
-                            continue;
-                        }
                         if let Ok(part) = serde_json::from_str::<Value>(&pdata) {
-                            if part.get("type").and_then(Value::as_str) == Some("text") {
+                            if part.get("synthetic").and_then(Value::as_bool) == Some(true) {
+                                continue;
+                            }
+                            let ptype = part.get("type").and_then(Value::as_str).unwrap_or("");
+                            if ptype == "text" {
                                 if let Some(t) = part.get("text").and_then(Value::as_str) {
                                     let trimmed = t.trim();
                                     if !trimmed.is_empty() {
                                         texts.push(trimmed.to_string());
+                                        has_non_empty_part = true;
                                     }
                                 }
+                            } else if matches!(ptype, "tool" | "reasoning" | "tool-invocation") {
+                                has_non_empty_part = true;
                             }
                         }
                     }
@@ -644,36 +760,50 @@ fn scan_v1_db(
             let text = texts.join("\n\n");
             let pos = idx as isize;
             if role == "user" {
+                last_finish = None;
+                last_role = Some("user");
+                last_had_error = false;
+                last_err_text.clear();
+                last_agent = last_real_agent.clone();
+                last_agent_pos = last_real_agent_pos;
                 if !text.is_empty() {
                     if first_user.is_empty() {
                         first_user = text.clone();
                     }
                     last_user = text;
                     last_user_pos = pos;
-                    last_role = Some("user");
-                    last_had_error = false;
                 }
             } else if role == "assistant" {
-                loop_count += 1;
                 let err_txt = error_text_from_value(&msg);
+                let has_err = crate::opencode_list::json_truthy(msg.get("error"));
+                if has_non_empty_part || (!has_err && !text.is_empty()) {
+                    loop_count += 1;
+                }
                 let finish = msg
                     .get("finish")
                     .and_then(Value::as_str)
                     .map(str::to_string);
                 if !text.is_empty() {
-                    last_agent = text;
+                    last_agent = text.clone();
+                    last_real_agent = text;
                     last_agent_pos = pos;
+                    last_real_agent_pos = pos;
                 } else if let Some(ref et) = err_txt {
                     last_agent = et.clone();
                     last_agent_pos = pos;
                 }
                 last_role = Some("assistant");
                 last_finish = finish;
-                last_had_error = err_txt.is_some();
+                last_had_error = has_err;
+                last_assistant_id = mid;
+                last_err_text = err_txt.unwrap_or_default();
             }
         }
 
-        if first_user.is_empty() {
+        let native_title = title_opt
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if first_user.is_empty() && native_title.is_none() {
             if cacheable && cache.is_some() {
                 pending_writes.push(CacheWrite {
                     key: cache_key,
@@ -685,9 +815,6 @@ fn scan_v1_db(
             }
             continue;
         }
-        let native_title = title_opt
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
         let status_tag = if last_had_error
             || matches!(
                 last_finish.as_deref(),
@@ -703,14 +830,41 @@ fn scan_v1_db(
         } else {
             STATUS_NONE
         };
-        let last_msg_role = if last_user_pos > last_agent_pos {
-            Some("user".to_string())
+        let anchor = if !last_assistant_id.is_empty() {
+            format!(
+                "opencode:v1:{last_assistant_id}:{}",
+                last_finish.as_deref().unwrap_or("")
+            )
+        } else {
+            String::new()
+        };
+        let tail_text = if status_tag == STATUS_ABORTED && !last_err_text.is_empty() {
+            last_err_text.as_str()
+        } else {
+            last_agent.as_str()
+        };
+        let completion_id = completion_id_for(status_tag, &anchor, tail_text);
+        let (terminal_error_kind, terminal_error_retryable) = terminal_error_evidence(
+            status_tag,
+            "opencode",
+            last_finish.as_deref().unwrap_or(""),
+            "",
+            tail_text,
+        );
+
+        let raw_role = if last_user_pos > last_agent_pos {
+            Some("user")
         } else if last_agent_pos > last_user_pos {
-            Some("assistant".to_string())
+            Some("assistant")
         } else {
             None
         };
-        let (mtime, time_source) = effective_session_time(updated, event_time);
+        let clipped_first = clip_chars(&first_user, EXCERPT_LIMIT);
+        let clipped_user = clip_chars(&last_user, EXCERPT_LIMIT);
+        let clipped_agent = clip_chars(&last_agent, EXCERPT_LIMIT);
+        let last_msg_role = normalize_last_msg_role(raw_role, &clipped_user, &clipped_agent);
+
+        let (mtime, time_source) = (updated, "db_time_updated");
         let short_id: String = id.chars().take(12).collect();
         let fallback_title: String = native_title
             .as_deref()
@@ -737,12 +891,16 @@ fn scan_v1_db(
             status_tag: status_tag.to_string(),
             live: false,
             pid: None,
-            first_user_msg: clip_chars(&first_user, EXCERPT_LIMIT),
-            last_user_msg: clip_chars(&last_user, EXCERPT_LIMIT),
-            last_agent_msg: clip_chars(&last_agent, EXCERPT_LIMIT),
+            first_user_msg: clipped_first,
+            last_user_msg: clipped_user,
+            last_agent_msg: clipped_agent,
             last_msg_role,
             path: db_path.to_string_lossy().to_string(),
             loop_count: Some(loop_count),
+            completion_id,
+            terminal_error_kind,
+            terminal_error_retryable,
+            superseded_by: None,
         };
         if cacheable && cache.is_some() {
             let payload = serde_json::to_string(&info).ok();

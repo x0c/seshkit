@@ -111,10 +111,90 @@ fn is_uuid_like(s: &str) -> bool {
     true
 }
 
-/// Extract Antigravity session ID from an open presence lock or conversation DB path:
-/// - `.../<root>/presence/<session_id>.lock`
-/// - `.../<root>/conversations/<uuid>.db` (or `.db-wal` / `.db-shm`)
-fn antigravity_presence_session_id(path: &str) -> Option<&str> {
+fn is_non_interactive_args(runtime: &str, args: &[String]) -> bool {
+    let mut skip_next = false;
+    for arg in args.iter().skip(1) {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        let a = arg.as_str();
+        // Skip flag arguments that take a value so their values aren't misread as subcommands.
+        if matches!(
+            a,
+            "-s" | "--session"
+                | "--session-id"
+                | "-r"
+                | "--resume"
+                | "--conversation"
+                | "--model"
+                | "-m"
+                | "--cwd"
+                | "-C"
+                | "--prompt"
+                | "--settings"
+        ) {
+            skip_next = true;
+            continue;
+        }
+        match runtime {
+            "opencode" => {
+                if matches!(
+                    a,
+                    "run"
+                        | "serve"
+                        | "web"
+                        | "mcp"
+                        | "stats"
+                        | "export"
+                        | "auth"
+                        | "upgrade"
+                        | "models"
+                        | "completion"
+                        | "debug"
+                ) {
+                    return true;
+                }
+            }
+            "pi" => {
+                if matches!(
+                    a,
+                    "-p" | "--print" | "auth" | "install" | "update" | "uninstall" | "config"
+                ) {
+                    return true;
+                }
+            }
+            "claude" => {
+                if matches!(
+                    a,
+                    "-p" | "--print" | "mcp" | "doctor" | "update" | "setup-token"
+                ) {
+                    return true;
+                }
+            }
+            "kimi" => {
+                if matches!(a, "-p" | "--print" | "server" | "web" | "auth") {
+                    return true;
+                }
+            }
+            "antigravity" => {
+                if matches!(a, "--headless" | "mcp" | "auth") {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn has_continue_flag(args: &[String]) -> bool {
+    args.iter()
+        .skip(1)
+        .any(|a| matches!(a.as_str(), "-c" | "--continue"))
+}
+
+fn antigravity_presence_lock_id(path: &str) -> Option<&str> {
     let p = Path::new(path);
     let parent_name = p
         .parent()
@@ -125,6 +205,16 @@ fn antigravity_presence_session_id(path: &str) -> Option<&str> {
         let stem = name.strip_suffix(".lock")?;
         return (!stem.is_empty()).then_some(stem);
     }
+    None
+}
+
+fn antigravity_conv_db_id(path: &str) -> Option<&str> {
+    let p = Path::new(path);
+    let parent_name = p
+        .parent()
+        .and_then(|d| d.file_name())
+        .and_then(|s| s.to_str())?;
+    let name = p.file_name()?.to_str()?;
     if parent_name == "conversations" {
         let stem = name
             .strip_suffix(".db-wal")
@@ -135,9 +225,79 @@ fn antigravity_presence_session_id(path: &str) -> Option<&str> {
     None
 }
 
+/// Extract Antigravity session ID from an open presence lock or conversation DB path:
+/// - `.../<root>/presence/<session_id>.lock`
+/// - `.../<root>/conversations/<uuid>.db` (or `.db-wal` / `.db-shm`)
+fn antigravity_presence_session_id(path: &str) -> Option<&str> {
+    antigravity_presence_lock_id(path).or_else(|| antigravity_conv_db_id(path))
+}
+
+fn normalize_cursor_store_open_path(path: &str) -> Option<String> {
+    if let Some(base) = path.strip_suffix("/store.db-wal") {
+        Some(format!("{base}/store.db"))
+    } else if let Some(base) = path.strip_suffix("/store.db-shm") {
+        Some(format!("{base}/store.db"))
+    } else if path.ends_with("/store.db") {
+        Some(path.to_owned())
+    } else {
+        None
+    }
+}
+
+fn extract_codex_rollout_uuid(path: &str) -> Option<String> {
+    let stem = Path::new(path).file_stem()?.to_str()?;
+    if !stem.starts_with("rollout-") || stem.len() < 36 {
+        return None;
+    }
+    let tail = &stem[stem.len() - 36..];
+    is_uuid_like(tail).then(|| tail.to_owned())
+}
+
+fn cursor_subagent_parent_id(store_db_path: &str) -> Option<String> {
+    let store = Path::new(store_db_path);
+    let dir = store.parent()?;
+    let meta_bytes = std::fs::read(dir.join("meta.json")).ok()?;
+    let meta: serde_json::Value = serde_json::from_slice(&meta_bytes).ok()?;
+    if meta["isSubagent"].as_bool() != Some(true) {
+        return None;
+    }
+    for key in ["rootParentAgentId", "parentAgentId"] {
+        if let Some(id) = meta[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(id.to_owned());
+        }
+    }
+    let conn = rusqlite::Connection::open_with_flags(
+        store,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(100));
+    let raw: String = conn
+        .query_row("SELECT value FROM meta WHERE key = '0'", [], |r| r.get(0))
+        .ok()?;
+    let decoded = if raw.trim().starts_with('{') {
+        serde_json::from_str::<serde_json::Value>(&raw).ok()
+    } else {
+        let hex_bytes: Option<Vec<u8>> = raw.len().is_multiple_of(2).then(|| {
+            (0..raw.len())
+                .step_by(2)
+                .filter_map(|i| u8::from_str_radix(&raw[i..i + 2], 16).ok())
+                .collect()
+        });
+        hex_bytes.and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    }?;
+    let sub = decoded.get("subagentInfo")?;
+    for key in ["rootParentAgentId", "parentAgentId"] {
+        if let Some(id) = sub[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(id.to_owned());
+        }
+    }
+    None
+}
+
 fn is_tracked_open_path(path: &str) -> bool {
     path.ends_with(".jsonl")
-        || path.ends_with("/store.db")
+        || normalize_cursor_store_open_path(path).is_some()
         || antigravity_presence_session_id(path).is_some()
 }
 
@@ -185,12 +345,14 @@ fn argv_session_hint(runtime: &str, args: &[String]) -> Option<ArgvSessionHint> 
             let mut iter = args.iter().skip(1);
             while let Some(arg) = iter.next() {
                 if arg == "resume" {
-                    return iter
-                        .next()
-                        .map(String::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty() && !s.starts_with('-'))
-                        .map(|v| ArgvSessionHint::Id(v.to_owned()));
+                    for next in iter {
+                        let trimmed = next.trim();
+                        if trimmed.is_empty() || trimmed.starts_with('-') {
+                            continue;
+                        }
+                        return Some(ArgvSessionHint::Id(trimmed.to_owned()));
+                    }
+                    return None;
                 }
             }
             None
@@ -415,7 +577,11 @@ mod macos_proc {
             let runtime = super::process_runtime(if !name.is_empty() { name } else { comm })
                 .or_else(|| super::process_runtime(comm))
                 .or_else(|| {
-                    if super::is_interpreter_name(name) || super::is_interpreter_name(comm) {
+                    if super::is_interpreter_name(name)
+                        || super::is_interpreter_name(comm)
+                        || name == "MainThread"
+                        || comm == "MainThread"
+                    {
                         let fetched = proc_args(pid);
                         let rt = super::runtime_from_args(&fetched);
                         args = Some(fetched);
@@ -433,7 +599,11 @@ mod macos_proc {
                     .unwrap_or([0; 8]),
             );
             let args = args.unwrap_or_else(|| proc_args(pid));
-            let cwd = if runtime == "pi" { proc_cwd(pid) } else { None };
+            let cwd = if matches!(runtime, "pi" | "opencode") {
+                proc_cwd(pid)
+            } else {
+                None
+            };
             map.insert(
                 pid as u32,
                 ProcInfo {
@@ -539,7 +709,7 @@ fn process_snapshot() -> HashMap<u32, ProcInfo> {
             }
             let args: Vec<String> = fields.map(str::to_owned).collect();
             let runtime = runtime_from_args(&args)?;
-            let cwd = if runtime == "pi" {
+            let cwd = if matches!(runtime, "pi" | "opencode") {
                 std::fs::read_link(format!("/proc/{pid}/cwd"))
                     .ok()
                     .map(|p| p.to_string_lossy().into_owned())
@@ -588,6 +758,92 @@ fn open_histories(_pids: &[u32]) -> Vec<(u32, String)> {
     Vec::new()
 }
 
+fn pid_is_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        // SAFETY: `kill(pid, 0)` only checks process existence without sending a signal.
+        let rc = unsafe { kill(pid as i32, 0) };
+        if rc == 0 {
+            return true;
+        }
+        let err = std::io::Error::last_os_error();
+        // EPERM means the process exists but belongs to another user.
+        err.raw_os_error() == Some(1)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// Reads `~/.claude/sessions/<pid>.json` registrations for live Claude Code sessions.
+fn claude_registered_sessions(home: &Path) -> HashMap<String, Vec<u32>> {
+    let mut map: HashMap<String, Vec<u32>> = HashMap::new();
+    let root = crate::parsers::env_dir("CLAUDE_CONFIG_DIR")
+        .unwrap_or_else(|| home.join(".claude"))
+        .join("sessions");
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return map;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Ok(pid) = stem.parse::<u32>() else {
+            continue;
+        };
+        if !pid_is_alive(pid) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        if let Some(sid) = val
+            .get("sessionId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            map.entry(sid.to_owned()).or_default().push(pid);
+        }
+    }
+    map
+}
+
+fn pi_session_created_ts(session: &SessionInfo) -> f64 {
+    if !session.path.is_empty() {
+        if let Ok(mut f) = std::fs::File::open(&session.path) {
+            use std::io::Read;
+            let mut buf = [0u8; 512];
+            if let Ok(n) = f.read(&mut buf) {
+                if let Some(first_line) = buf[..n].split(|&b| b == b'\n').next() {
+                    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(first_line) {
+                        if let Some(ts) = crate::parsers::parse_json_timestamp(val.get("timestamp"))
+                        {
+                            return ts;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    session.event_time.unwrap_or(session.file_mtime)
+}
+
 fn pi_claims(home: &Path) -> HashMap<String, String> {
     let root = crate::parsers::env_dir("SESSKIT_CACHE_DIR").unwrap_or_else(|| {
         crate::parsers::env_dir("XDG_CACHE_HOME")
@@ -600,28 +856,87 @@ fn pi_claims(home: &Path) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
+fn pick_unclaimed_pid(pids: Option<&Vec<u32>>, claimed: &HashSet<u32>) -> Option<u32> {
+    pids?
+        .iter()
+        .copied()
+        .filter(|pid| !claimed.contains(pid))
+        .min()
+}
+
+#[cfg(test)]
 fn apply_with_snapshot(
     sessions: &mut [SessionInfo],
     processes: &HashMap<u32, ProcInfo>,
     open_paths: &[(u32, String)],
     claims: &HashMap<String, String>,
 ) {
+    apply_with_snapshot_and_claude(sessions, processes, open_paths, claims, &HashMap::new());
+}
+
+fn apply_with_snapshot_and_claude(
+    sessions: &mut [SessionInfo],
+    processes: &HashMap<u32, ProcInfo>,
+    open_paths: &[(u32, String)],
+    claims: &HashMap<String, String>,
+    claude_sessions: &HashMap<String, Vec<u32>>,
+) {
+    // Always reset tracked runtimes first so exited processes never leave stale `live=true`.
+    for s in sessions.iter_mut() {
+        if is_process_tracked_runtime(&s.source) {
+            s.live = false;
+            s.pid = None;
+        }
+    }
+
+    let interactive_procs: HashMap<u32, &ProcInfo> = processes
+        .iter()
+        .filter(|(_, p)| !is_non_interactive_args(p.runtime, &p.args))
+        .map(|(&pid, p)| (pid, p))
+        .collect();
+
     let mut files: HashMap<(&str, String), Vec<u32>> = HashMap::new();
-    let mut by_open_id: HashMap<(&str, String), Vec<u32>> = HashMap::new();
+    let mut by_open_lock: HashMap<(&str, String), Vec<u32>> = HashMap::new();
+    let mut by_open_db: HashMap<(&str, String), Vec<u32>> = HashMap::new();
     let mut by_argv_id: HashMap<(&str, String), Vec<u32>> = HashMap::new();
 
     for (pid, path) in open_paths {
-        let Some(proc_info) = processes.get(pid) else {
+        let Some(proc_info) = interactive_procs.get(pid) else {
             continue;
         };
-        if path.ends_with(".jsonl") || path.ends_with("/store.db") {
+        if path.ends_with(".jsonl") {
+            let canon = canonical_path_str(path);
             files
-                .entry((proc_info.runtime, path.clone()))
+                .entry((proc_info.runtime, canon))
                 .or_default()
                 .push(*pid);
+            if proc_info.runtime == "codex" {
+                if let Some(uuid) = extract_codex_rollout_uuid(path) {
+                    by_open_lock.entry(("codex", uuid)).or_default().push(*pid);
+                }
+            }
+        } else if let Some(store_path) = normalize_cursor_store_open_path(path) {
+            let canon = canonical_path_str(&store_path);
+            files
+                .entry((proc_info.runtime, canon))
+                .or_default()
+                .push(*pid);
+            if proc_info.runtime == "cursor" {
+                if let Some(parent_id) = cursor_subagent_parent_id(&store_path) {
+                    by_open_db
+                        .entry(("cursor", parent_id))
+                        .or_default()
+                        .push(*pid);
+                }
+            }
         } else if proc_info.runtime == "antigravity" {
-            if let Some(session_id) = antigravity_presence_session_id(path) {
-                by_open_id
+            if let Some(session_id) = antigravity_presence_lock_id(path) {
+                by_open_lock
+                    .entry(("antigravity", session_id.to_owned()))
+                    .or_default()
+                    .push(*pid);
+            } else if let Some(session_id) = antigravity_conv_db_id(path) {
+                by_open_db
                     .entry(("antigravity", session_id.to_owned()))
                     .or_default()
                     .push(*pid);
@@ -630,10 +945,13 @@ fn apply_with_snapshot(
     }
 
     let mut explicit_pi_pids: HashSet<u32> = HashSet::new();
-    for (&pid, proc_info) in processes {
+    let mut explicit_opencode_pids: HashSet<u32> = HashSet::new();
+    for (&pid, proc_info) in &interactive_procs {
         if let Some(hint) = argv_session_hint(proc_info.runtime, &proc_info.args) {
             if proc_info.runtime == "pi" {
                 explicit_pi_pids.insert(pid);
+            } else if proc_info.runtime == "opencode" {
+                explicit_opencode_pids.insert(pid);
             }
             match hint {
                 ArgvSessionHint::Id(id) => {
@@ -643,8 +961,9 @@ fn apply_with_snapshot(
                         .push(pid);
                 }
                 ArgvSessionHint::Path(path) => {
+                    let canon = canonical_path_str(&path);
                     files
-                        .entry((proc_info.runtime, path))
+                        .entry((proc_info.runtime, canon))
                         .or_default()
                         .push(pid);
                 }
@@ -654,17 +973,71 @@ fn apply_with_snapshot(
 
     let mut claimed_pids: HashSet<u32> = HashSet::new();
     let mut claimed_sessions: HashSet<usize> = HashSet::new();
+    let canon_paths: Vec<String> = sessions
+        .iter()
+        .map(|s| {
+            if s.source == "cursor" && !s.path.is_empty() && Path::new(&s.path).is_dir() {
+                canonical_path_str(&Path::new(&s.path).join("store.db").to_string_lossy())
+            } else {
+                canonical_path_str(&s.path)
+            }
+        })
+        .collect();
 
+    // Pass 1: Strongest runtime-owned live signals (open history file, Antigravity presence lock,
+    // Codex open rollout UUID, Claude `~/.claude/sessions/<pid>.json` registration).
     for (idx, session) in sessions.iter_mut().enumerate() {
-        let from_file = files
-            .get(&(session.source.as_str(), session.path.clone()))
-            .and_then(|pids| pids.iter().copied().min());
-        let from_open_id = by_open_id
-            .get(&(session.source.as_str(), session.id.clone()))
-            .and_then(|pids| pids.iter().copied().min());
-        let from_argv_id = by_argv_id
-            .get(&(session.source.as_str(), session.id.clone()))
-            .and_then(|pids| pids.iter().copied().min());
+        let from_file = (!canon_paths[idx].is_empty())
+            .then(|| {
+                pick_unclaimed_pid(
+                    files.get(&(session.source.as_str(), canon_paths[idx].clone())),
+                    &claimed_pids,
+                )
+            })
+            .flatten();
+        let from_lock = pick_unclaimed_pid(
+            by_open_lock.get(&(session.source.as_str(), session.id.clone())),
+            &claimed_pids,
+        );
+        let from_claude = if session.source == "claude" {
+            pick_unclaimed_pid(claude_sessions.get(&session.id), &claimed_pids)
+        } else {
+            None
+        };
+        if let Some(pid) = from_file.or(from_lock).or(from_claude) {
+            session.pid = Some(pid);
+            session.live = true;
+            claimed_pids.insert(pid);
+            claimed_sessions.insert(idx);
+        }
+    }
+
+    // Pass 2: Open conversation DB (Antigravity `conversations/<uuid>.db*`, Cursor subagent parent).
+    for (idx, session) in sessions.iter_mut().enumerate() {
+        if claimed_sessions.contains(&idx) {
+            continue;
+        }
+        if let Some(pid) = pick_unclaimed_pid(
+            by_open_db.get(&(session.source.as_str(), session.id.clone())),
+            &claimed_pids,
+        ) {
+            session.pid = Some(pid);
+            session.live = true;
+            claimed_pids.insert(pid);
+            claimed_sessions.insert(idx);
+        }
+    }
+
+    // Pass 3: Argv session hints (strictly unclaimed PIDs so switching sessions inside one process
+    // never leaves a ghost `live=true` on the previously started argv session!).
+    for (idx, session) in sessions.iter_mut().enumerate() {
+        if claimed_sessions.contains(&idx) {
+            continue;
+        }
+        let from_argv = pick_unclaimed_pid(
+            by_argv_id.get(&(session.source.as_str(), session.id.clone())),
+            &claimed_pids,
+        );
         let from_claim = if session.source == "pi" {
             claims
                 .iter()
@@ -675,7 +1048,10 @@ fn apply_with_snapshot(
                     let (pid, started) = key.split_once(':')?;
                     let pid = pid.parse::<u32>().ok()?;
                     let started = started.parse::<u64>().ok()?;
-                    let proc_info = processes.get(&pid)?;
+                    if claimed_pids.contains(&pid) {
+                        return None;
+                    }
+                    let proc_info = interactive_procs.get(&pid)?;
                     (proc_info.runtime == "pi"
                         && proc_info.start_sec.abs_diff(started) <= 2
                         && session.file_mtime >= started as f64)
@@ -685,49 +1061,96 @@ fn apply_with_snapshot(
         } else {
             None
         };
-        session.pid = from_file.or(from_open_id).or(from_argv_id).or(from_claim);
-        session.live = session.pid.is_some();
-        if let Some(pid) = session.pid {
+        if let Some(pid) = from_argv.or(from_claim) {
+            session.pid = Some(pid);
+            session.live = true;
             claimed_pids.insert(pid);
             claimed_sessions.insert(idx);
         }
     }
 
-    // Bare Pi TUI processes do not keep `.jsonl` open (`appendFileSync`) and overwrite argv with
-    // `process.title = "pi"`. Claim 1-to-1 within the same canonical CWD for sessions written at
-    // or after process start, newest first.
-    let mut bare_pi_procs: Vec<(u32, u64, String)> = processes
+    // Pass 4a: Bare Pi TUI processes (`-c`/`--continue` or new session created at/after start_sec).
+    let mut bare_pi_procs: Vec<(u32, u64, String, bool)> = interactive_procs
         .iter()
         .filter(|(&pid, p)| {
             p.runtime == "pi" && !claimed_pids.contains(&pid) && !explicit_pi_pids.contains(&pid)
         })
         .filter_map(|(&pid, p)| {
             let cwd = p.cwd.as_deref().map(canonical_path_str)?;
-            (!cwd.is_empty()).then_some((pid, p.start_sec, cwd))
+            (!cwd.is_empty()).then_some((pid, p.start_sec, cwd, has_continue_flag(&p.args)))
         })
         .collect();
-    if bare_pi_procs.is_empty() {
-        return;
+    if !bare_pi_procs.is_empty() {
+        bare_pi_procs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut pi_candidates: Vec<(usize, String, f64, f64)> = sessions
+            .iter()
+            .enumerate()
+            .filter(|(idx, s)| {
+                s.source == "pi" && !claimed_sessions.contains(idx) && !s.cwd.is_empty()
+            })
+            .map(|(idx, s)| {
+                (
+                    idx,
+                    canonical_path_str(&s.cwd),
+                    pi_session_created_ts(s),
+                    s.file_mtime,
+                )
+            })
+            .collect();
+        pi_candidates.sort_by(|a, b| b.3.total_cmp(&a.3));
+
+        for (pid, start_sec, proc_cwd, is_continue) in bare_pi_procs {
+            if let Some(&(idx, _, _, _)) =
+                pi_candidates.iter().find(|(idx, s_cwd, created_ts, _)| {
+                    !claimed_sessions.contains(idx)
+                        && *s_cwd == proc_cwd
+                        && (is_continue || *created_ts + 2.0 >= start_sec as f64)
+                })
+            {
+                sessions[idx].pid = Some(pid);
+                sessions[idx].live = true;
+                claimed_pids.insert(pid);
+                claimed_sessions.insert(idx);
+            }
+        }
     }
-    bare_pi_procs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
-    let mut pi_candidates: Vec<(usize, String, f64)> = sessions
+    // Pass 4b: Bare OpenCode TUI processes (`-c`/`--continue` or 1-to-1 CWD match).
+    let mut bare_oc_procs: Vec<(u32, u64, String, bool)> = interactive_procs
         .iter()
-        .enumerate()
-        .filter(|(idx, s)| s.source == "pi" && !claimed_sessions.contains(idx) && !s.cwd.is_empty())
-        .map(|(idx, s)| (idx, canonical_path_str(&s.cwd), s.file_mtime))
+        .filter(|(&pid, p)| {
+            p.runtime == "opencode"
+                && !claimed_pids.contains(&pid)
+                && !explicit_opencode_pids.contains(&pid)
+        })
+        .filter_map(|(&pid, p)| {
+            let cwd = p.cwd.as_deref().map(canonical_path_str)?;
+            (!cwd.is_empty()).then_some((pid, p.start_sec, cwd, has_continue_flag(&p.args)))
+        })
         .collect();
-    pi_candidates.sort_by(|a, b| b.2.total_cmp(&a.2));
+    if !bare_oc_procs.is_empty() {
+        bare_oc_procs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut oc_candidates: Vec<(usize, String, f64)> = sessions
+            .iter()
+            .enumerate()
+            .filter(|(idx, s)| {
+                s.source == "opencode" && !claimed_sessions.contains(idx) && !s.cwd.is_empty()
+            })
+            .map(|(idx, s)| (idx, canonical_path_str(&s.cwd), s.file_mtime))
+            .collect();
+        oc_candidates.sort_by(|a, b| b.2.total_cmp(&a.2));
 
-    for (pid, start_sec, proc_cwd) in bare_pi_procs {
-        if let Some(&(idx, _, _)) = pi_candidates.iter().find(|(idx, s_cwd, mtime)| {
-            !claimed_sessions.contains(idx)
-                && *s_cwd == proc_cwd
-                && *mtime + 2.0 >= start_sec as f64
-        }) {
-            sessions[idx].pid = Some(pid);
-            sessions[idx].live = true;
-            claimed_sessions.insert(idx);
+        for (pid, start_sec, proc_cwd, is_continue) in bare_oc_procs {
+            if let Some(&(idx, _, _)) = oc_candidates.iter().find(|(idx, s_cwd, mtime)| {
+                !claimed_sessions.contains(idx)
+                    && *s_cwd == proc_cwd
+                    && (is_continue || *mtime + 2.0 >= start_sec as f64)
+            }) {
+                sessions[idx].pid = Some(pid);
+                sessions[idx].live = true;
+                claimed_pids.insert(pid);
+                claimed_sessions.insert(idx);
+            }
         }
     }
 }
@@ -750,7 +1173,19 @@ pub fn apply(sessions: &mut [SessionInfo], home: &Path) {
         .filter(|(_, p)| runtimes.contains(p.runtime))
         .map(|(&pid, _)| pid)
         .collect();
-    if pids.is_empty() {
+    let claude_sessions = if runtimes.contains("claude") {
+        claude_registered_sessions(home)
+    } else {
+        HashMap::new()
+    };
+    if pids.is_empty() && claude_sessions.is_empty() {
+        // Clear any stale `live=true` / `pid=Some(...)` when no matching processes remain.
+        for s in sessions.iter_mut() {
+            if is_process_tracked_runtime(&s.source) {
+                s.live = false;
+                s.pid = None;
+            }
+        }
         return;
     }
     let open_paths = open_histories(&pids);
@@ -759,7 +1194,7 @@ pub fn apply(sessions: &mut [SessionInfo], home: &Path) {
     } else {
         HashMap::new()
     };
-    apply_with_snapshot(sessions, &processes, &open_paths, &claims);
+    apply_with_snapshot_and_claude(sessions, &processes, &open_paths, &claims, &claude_sessions);
 }
 
 #[cfg(test)]
@@ -791,6 +1226,10 @@ mod tests {
             last_msg_role: None,
             path: path.to_owned(),
             loop_count: None,
+            completion_id: String::new(),
+            terminal_error_kind: None,
+            terminal_error_retryable: None,
+            superseded_by: None,
         }
     }
 
@@ -1004,5 +1443,159 @@ mod tests {
         assert_eq!(sessions[1].pid, Some(23515));
         assert!(!sessions[2].live);
         assert_eq!(sessions[2].pid, None);
+    }
+
+    #[test]
+    fn switching_session_never_leaves_ghost_live_on_argv_session_and_clears_stale_live() {
+        let mut sessions = vec![
+            stub_session(
+                "antigravity",
+                "11111111-1111-4111-8111-111111111111",
+                "/tmp/agy/brain/11111111-1111-4111-8111-111111111111/transcript_full.jsonl",
+                "/tmp",
+                2000.0,
+            ),
+            stub_session(
+                "antigravity",
+                "22222222-2222-4222-8222-222222222222",
+                "/tmp/agy/brain/22222222-2222-4222-8222-222222222222/transcript_full.jsonl",
+                "/tmp",
+                2050.0,
+            ),
+        ];
+        sessions[0].live = true;
+        sessions[0].pid = Some(99999);
+
+        let mut procs = HashMap::new();
+        procs.insert(
+            7777,
+            ProcInfo {
+                runtime: "antigravity",
+                start_sec: 1900,
+                args: vec![
+                    "agy".into(),
+                    "--conversation".into(),
+                    "11111111-1111-4111-8111-111111111111".into(),
+                ],
+                cwd: None,
+            },
+        );
+        // Process 7777 switched from 11111111 to 22222222 and holds presence lock for 22222222.
+        let open_paths = vec![(
+            7777,
+            "/tmp/agy/presence/22222222-2222-4222-8222-222222222222.lock".into(),
+        )];
+        apply_with_snapshot(&mut sessions, &procs, &open_paths, &HashMap::new());
+        assert!(
+            !sessions[0].live && sessions[0].pid.is_none(),
+            "old argv session must not remain a ghost live session once PID owns another lock"
+        );
+        assert!(sessions[1].live && sessions[1].pid == Some(7777));
+
+        // Once process exits, stale live/pid must be cleared.
+        apply_with_snapshot(&mut sessions, &HashMap::new(), &[], &HashMap::new());
+        assert!(!sessions[1].live && sessions[1].pid.is_none());
+    }
+
+    #[test]
+    fn presence_lock_outranks_lower_pid_conversation_db_reader() {
+        let mut sessions = vec![stub_session(
+            "antigravity",
+            "33333333-3333-4333-8333-333333333333",
+            "/tmp/agy/transcript_full.jsonl",
+            "/tmp",
+            2000.0,
+        )];
+        let mut procs = HashMap::new();
+        procs.insert(
+            1000,
+            ProcInfo {
+                runtime: "antigravity",
+                start_sec: 1900,
+                args: vec!["agy".into()],
+                cwd: None,
+            },
+        );
+        procs.insert(
+            5000,
+            ProcInfo {
+                runtime: "antigravity",
+                start_sec: 1950,
+                args: vec!["agy".into()],
+                cwd: None,
+            },
+        );
+        let open_paths = vec![
+            (
+                1000,
+                "/tmp/agy/conversations/33333333-3333-4333-8333-333333333333.db".into(),
+            ),
+            (
+                5000,
+                "/tmp/agy/presence/33333333-3333-4333-8333-333333333333.lock".into(),
+            ),
+        ];
+        apply_with_snapshot(&mut sessions, &procs, &open_paths, &HashMap::new());
+        assert!(sessions[0].live);
+        assert_eq!(sessions[0].pid, Some(5000));
+    }
+
+    #[test]
+    fn claude_registry_opencode_bare_and_non_interactive_filtering() {
+        let mut sessions = vec![
+            stub_session("claude", "claude-s1", "/tmp/c1.jsonl", "/tmp", 2000.0),
+            stub_session("opencode", "ses_oc1", "/tmp/oc.db", "/tmp", 2100.0),
+            stub_session("opencode", "ses_oc_run", "/tmp/oc.db", "/var", 2100.0),
+            stub_session(
+                "codex",
+                "01a24427-20cc-7a03-bb67-0e2c6b86ba96",
+                "/tmp/rollout-2026-12-05T11-02-28-01a24427-20cc-7a03-bb67-0e2c6b86ba96.jsonl",
+                "/tmp",
+                2100.0,
+            ),
+        ];
+        let mut procs = HashMap::new();
+        procs.insert(
+            4001,
+            ProcInfo {
+                runtime: "opencode",
+                start_sec: 2050,
+                args: vec!["opencode".into()],
+                cwd: Some("/tmp".into()),
+            },
+        );
+        // Non-interactive `opencode run` must NOT mark session live.
+        procs.insert(
+            4002,
+            ProcInfo {
+                runtime: "opencode",
+                start_sec: 2050,
+                args: vec!["opencode".into(), "run".into(), "hello".into()],
+                cwd: Some("/var".into()),
+            },
+        );
+        // Codex resume with flags before session ID.
+        procs.insert(
+            4003,
+            ProcInfo {
+                runtime: "codex",
+                start_sec: 2050,
+                args: vec![
+                    "codex".into(),
+                    "resume".into(),
+                    "--dangerously-bypass-approvals-and-sandbox".into(),
+                    "01a24427-20cc-7a03-bb67-0e2c6b86ba96".into(),
+                ],
+                cwd: None,
+            },
+        );
+        let mut claude_reg = HashMap::new();
+        claude_reg.insert("claude-s1".to_string(), vec![3001]);
+
+        apply_with_snapshot_and_claude(&mut sessions, &procs, &[], &HashMap::new(), &claude_reg);
+        assert!(sessions[0].live && sessions[0].pid == Some(3001));
+        assert!(sessions[1].live && sessions[1].pid == Some(4001));
+        assert!(!sessions[2].live && sessions[2].pid.is_none());
+        assert!(sessions[3].live && sessions[3].pid == Some(4003));
     }
 }

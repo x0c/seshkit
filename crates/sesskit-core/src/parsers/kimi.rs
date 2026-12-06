@@ -275,6 +275,10 @@ fn parse_wire_file(
         last_msg_role,
         path: wire_path.to_string_lossy().to_string(),
         loop_count: None,
+        completion_id: String::new(),
+        terminal_error_kind: None,
+        terminal_error_retryable: None,
+        superseded_by: None,
     })
 }
 
