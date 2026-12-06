@@ -9,7 +9,7 @@ pub mod commands;
 pub mod describe;
 pub mod envelope;
 pub mod jsonl;
-mod liveness;
+pub mod liveness;
 pub mod loops;
 pub mod models;
 pub mod opencode_list;

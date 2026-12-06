@@ -47,11 +47,11 @@ fn elapsed_seconds(text: &str) -> Option<u64> {
 fn process_runtime(command: &str) -> Option<&'static str> {
     match Path::new(command).file_name()?.to_str()? {
         "pi" => Some("pi"),
-        "codex" => Some("codex"),
-        "claude" => Some("claude"),
+        "codex" | "codex.exe" => Some("codex"),
+        "claude" | "claude.exe" => Some("claude"),
         "agy" | "antigravity" => Some("antigravity"),
-        "cursor-agent" => Some("cursor"),
-        "opencode" => Some("opencode"),
+        "cursor-agent" | "agent" => Some("cursor"),
+        "opencode" | "opencode.exe" => Some("opencode"),
         "kimi" | "kimi-code" => Some("kimi"),
         _ => None,
     }
@@ -94,20 +94,45 @@ fn is_process_tracked_runtime(runtime: &str) -> bool {
     )
 }
 
-/// Extract Antigravity session ID from an open presence lock path:
-/// `.../<root>/presence/<session_id>.lock`.
+fn is_uuid_like(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 36 {
+        return false;
+    }
+    for (i, &c) in b.iter().enumerate() {
+        if matches!(i, 8 | 13 | 18 | 23) {
+            if c != b'-' {
+                return false;
+            }
+        } else if !c.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Extract Antigravity session ID from an open presence lock or conversation DB path:
+/// - `.../<root>/presence/<session_id>.lock`
+/// - `.../<root>/conversations/<uuid>.db` (or `.db-wal` / `.db-shm`)
 fn antigravity_presence_session_id(path: &str) -> Option<&str> {
     let p = Path::new(path);
-    if p.parent()
+    let parent_name = p
+        .parent()
         .and_then(|d| d.file_name())
-        .and_then(|s| s.to_str())
-        != Some("presence")
-    {
-        return None;
-    }
+        .and_then(|s| s.to_str())?;
     let name = p.file_name()?.to_str()?;
-    let stem = name.strip_suffix(".lock")?;
-    (!stem.is_empty()).then_some(stem)
+    if parent_name == "presence" {
+        let stem = name.strip_suffix(".lock")?;
+        return (!stem.is_empty()).then_some(stem);
+    }
+    if parent_name == "conversations" {
+        let stem = name
+            .strip_suffix(".db-wal")
+            .or_else(|| name.strip_suffix(".db-shm"))
+            .or_else(|| name.strip_suffix(".db"))?;
+        return is_uuid_like(stem).then_some(stem);
+    }
+    None
 }
 
 fn is_tracked_open_path(path: &str) -> bool {
@@ -140,9 +165,8 @@ fn flag_value<'a>(args: &'a [String], names: &[&str]) -> Option<&'a str> {
 
 fn argv_session_hint(runtime: &str, args: &[String]) -> Option<ArgvSessionHint> {
     match runtime {
-        "antigravity" => {
-            flag_value(args, &["--conversation"]).map(|v| ArgvSessionHint::Id(v.to_owned()))
-        }
+        "antigravity" => flag_value(args, &["--conversation", "--resume", "-r"])
+            .map(|v| ArgvSessionHint::Id(v.to_owned())),
         "pi" => {
             if let Some(v) = flag_value(args, &["--session"]) {
                 if v.contains('/') || v.ends_with(".jsonl") {
@@ -154,8 +178,9 @@ fn argv_session_hint(runtime: &str, args: &[String]) -> Option<ArgvSessionHint> 
                 flag_value(args, &["--session-id"]).map(|v| ArgvSessionHint::Id(v.to_owned()))
             }
         }
-        "claude" => flag_value(args, &["--resume", "--session-id"])
+        "claude" => flag_value(args, &["--resume", "-r", "--session-id"])
             .map(|v| ArgvSessionHint::Id(v.to_owned())),
+        "cursor" => flag_value(args, &["--resume"]).map(|v| ArgvSessionHint::Id(v.to_owned())),
         "codex" => {
             let mut iter = args.iter().skip(1);
             while let Some(arg) = iter.next() {
@@ -700,7 +725,7 @@ fn apply_with_snapshot(
     }
 }
 
-pub(crate) fn apply(sessions: &mut [SessionInfo], home: &Path) {
+pub fn apply(sessions: &mut [SessionInfo], home: &Path) {
     if sessions.is_empty() {
         return;
     }
@@ -826,6 +851,64 @@ mod tests {
                 &["codex".into(), "resume".into(), "01a1ce57".into()]
             ),
             Some(ArgvSessionHint::Id("01a1ce57".into()))
+        );
+    }
+
+    #[test]
+    fn recognizes_wrapper_binaries_and_conversation_db_open_paths() {
+        assert_eq!(
+            process_runtime(
+                "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+            ),
+            Some("claude")
+        );
+        assert_eq!(
+            process_runtime("/opt/homebrew/lib/node_modules/@opencode/cli/bin/opencode.exe"),
+            Some("opencode")
+        );
+        assert_eq!(
+            process_runtime("/Users/me/.local/bin/agent"),
+            Some("cursor")
+        );
+        assert_eq!(process_runtime("cursor-agent"), Some("cursor"));
+        assert_eq!(
+            antigravity_presence_session_id(
+                "/Users/me/.gemini/antigravity-cli/conversations/f938d3fc-5df3-4dd5-b02f-aab8a1439ce0.db"
+            ),
+            Some("f938d3fc-5df3-4dd5-b02f-aab8a1439ce0")
+        );
+        assert_eq!(
+            antigravity_presence_session_id(
+                "/Users/me/.gemini/antigravity-cli/conversations/f938d3fc-5df3-4dd5-b02f-aab8a1439ce0.db-wal"
+            ),
+            Some("f938d3fc-5df3-4dd5-b02f-aab8a1439ce0")
+        );
+        assert_eq!(
+            antigravity_presence_session_id(
+                "/Users/me/.gemini/antigravity-cli/conversation_summaries.db"
+            ),
+            None
+        );
+        assert_eq!(
+            argv_session_hint(
+                "claude",
+                &[
+                    "claude".into(),
+                    "--dangerously-skip-permissions".into(),
+                    "--session-id".into(),
+                    "12345678-1234-4123-8123-123456789abc".into(),
+                ]
+            ),
+            Some(ArgvSessionHint::Id(
+                "12345678-1234-4123-8123-123456789abc".into()
+            ))
+        );
+        assert_eq!(
+            argv_session_hint(
+                "cursor",
+                &["agent".into(), "--resume".into(), "chat-9".into()]
+            ),
+            Some(ArgvSessionHint::Id("chat-9".into()))
         );
     }
 
