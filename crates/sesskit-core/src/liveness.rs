@@ -607,7 +607,8 @@ fn apply_with_snapshot(
     claims: &HashMap<String, String>,
 ) {
     let mut files: HashMap<(&str, String), Vec<u32>> = HashMap::new();
-    let mut by_id: HashMap<(&str, String), Vec<u32>> = HashMap::new();
+    let mut by_open_id: HashMap<(&str, String), Vec<u32>> = HashMap::new();
+    let mut by_argv_id: HashMap<(&str, String), Vec<u32>> = HashMap::new();
 
     for (pid, path) in open_paths {
         let Some(proc_info) = processes.get(pid) else {
@@ -620,7 +621,7 @@ fn apply_with_snapshot(
                 .push(*pid);
         } else if proc_info.runtime == "antigravity" {
             if let Some(session_id) = antigravity_presence_session_id(path) {
-                by_id
+                by_open_id
                     .entry(("antigravity", session_id.to_owned()))
                     .or_default()
                     .push(*pid);
@@ -636,7 +637,10 @@ fn apply_with_snapshot(
             }
             match hint {
                 ArgvSessionHint::Id(id) => {
-                    by_id.entry((proc_info.runtime, id)).or_default().push(pid);
+                    by_argv_id
+                        .entry((proc_info.runtime, id))
+                        .or_default()
+                        .push(pid);
                 }
                 ArgvSessionHint::Path(path) => {
                     files
@@ -655,7 +659,10 @@ fn apply_with_snapshot(
         let from_file = files
             .get(&(session.source.as_str(), session.path.clone()))
             .and_then(|pids| pids.iter().copied().min());
-        let from_id = by_id
+        let from_open_id = by_open_id
+            .get(&(session.source.as_str(), session.id.clone()))
+            .and_then(|pids| pids.iter().copied().min());
+        let from_argv_id = by_argv_id
             .get(&(session.source.as_str(), session.id.clone()))
             .and_then(|pids| pids.iter().copied().min());
         let from_claim = if session.source == "pi" {
@@ -678,7 +685,7 @@ fn apply_with_snapshot(
         } else {
             None
         };
-        session.pid = from_file.or(from_id).or(from_claim);
+        session.pid = from_file.or(from_open_id).or(from_argv_id).or(from_claim);
         session.live = session.pid.is_some();
         if let Some(pid) = session.pid {
             claimed_pids.insert(pid);
@@ -910,6 +917,47 @@ mod tests {
             ),
             Some(ArgvSessionHint::Id("chat-9".into()))
         );
+    }
+
+    #[test]
+    fn open_presence_lock_beats_lower_pid_argv_hint() {
+        let mut sessions = vec![stub_session(
+            "antigravity",
+            "1365c5c1-6070-409a-8e11-552a0acd355d",
+            "/tmp/agy/conversations/1365c5c1-6070-409a-8e11-552a0acd355d.db",
+            "/tmp",
+            2000.0,
+        )];
+        let mut procs = HashMap::new();
+        procs.insert(
+            16095,
+            ProcInfo {
+                runtime: "antigravity",
+                start_sec: 1900,
+                args: vec![
+                    "agy".into(),
+                    "--conversation".into(),
+                    "1365c5c1-6070-409a-8e11-552a0acd355d".into(),
+                ],
+                cwd: None,
+            },
+        );
+        procs.insert(
+            94860,
+            ProcInfo {
+                runtime: "antigravity",
+                start_sec: 1950,
+                args: vec!["agy".into(), "--dangerously-skip-permissions".into()],
+                cwd: None,
+            },
+        );
+        let open_paths = vec![(
+            94860,
+            "/tmp/agy/presence/1365c5c1-6070-409a-8e11-552a0acd355d.lock".into(),
+        )];
+        apply_with_snapshot(&mut sessions, &procs, &open_paths, &HashMap::new());
+        assert!(sessions[0].live);
+        assert_eq!(sessions[0].pid, Some(94860));
     }
 
     #[test]
