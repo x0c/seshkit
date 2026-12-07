@@ -526,6 +526,40 @@ mod macos_proc {
         (!path.is_empty()).then(|| path.to_owned())
     }
 
+    pub(super) fn proc_start_sec(pid: i32) -> Option<u64> {
+        if pid <= 0 {
+            return None;
+        }
+        let mut bsd = [0u8; BSDINFO_SIZE];
+        // SAFETY: `bsd` is a 136-byte buffer matching `struct proc_bsdinfo`.
+        let ret = unsafe {
+            proc_pidinfo(
+                pid,
+                PROC_PIDTBSDINFO,
+                0,
+                bsd.as_mut_ptr().cast::<c_void>(),
+                BSDINFO_SIZE as i32,
+            )
+        };
+        if ret != BSDINFO_SIZE as i32 {
+            return None;
+        }
+        let status = u32::from_ne_bytes(
+            bsd[BSDINFO_STATUS_OFF..BSDINFO_STATUS_OFF + 4]
+                .try_into()
+                .unwrap_or([0; 4]),
+        );
+        if status == SZOMB {
+            return None;
+        }
+        let start_sec = u64::from_ne_bytes(
+            bsd[BSDINFO_START_SEC_OFF..BSDINFO_START_SEC_OFF + 8]
+                .try_into()
+                .unwrap_or([0; 8]),
+        );
+        (start_sec > 0).then_some(start_sec)
+    }
+
     pub(super) fn process_snapshot() -> HashMap<u32, ProcInfo> {
         let mut map = HashMap::new();
         // SAFETY: passing null buffer queries the required number of PIDs.
@@ -886,6 +920,7 @@ fn apply_with_snapshot_and_claude(
         if is_process_tracked_runtime(&s.source) {
             s.live = false;
             s.pid = None;
+            s.pid_started_at = None;
         }
     }
 
@@ -1006,6 +1041,7 @@ fn apply_with_snapshot_and_claude(
         };
         if let Some(pid) = from_file.or(from_lock).or(from_claude) {
             session.pid = Some(pid);
+            session.pid_started_at = processes.get(&pid).map(|p| p.start_sec).filter(|&s| s > 0);
             session.live = true;
             claimed_pids.insert(pid);
             claimed_sessions.insert(idx);
@@ -1022,6 +1058,7 @@ fn apply_with_snapshot_and_claude(
             &claimed_pids,
         ) {
             session.pid = Some(pid);
+            session.pid_started_at = processes.get(&pid).map(|p| p.start_sec).filter(|&s| s > 0);
             session.live = true;
             claimed_pids.insert(pid);
             claimed_sessions.insert(idx);
@@ -1063,6 +1100,7 @@ fn apply_with_snapshot_and_claude(
         };
         if let Some(pid) = from_argv.or(from_claim) {
             session.pid = Some(pid);
+            session.pid_started_at = processes.get(&pid).map(|p| p.start_sec).filter(|&s| s > 0);
             session.live = true;
             claimed_pids.insert(pid);
             claimed_sessions.insert(idx);
@@ -1108,6 +1146,7 @@ fn apply_with_snapshot_and_claude(
                 })
             {
                 sessions[idx].pid = Some(pid);
+                sessions[idx].pid_started_at = (start_sec > 0).then_some(start_sec);
                 sessions[idx].live = true;
                 claimed_pids.insert(pid);
                 claimed_sessions.insert(idx);
@@ -1147,11 +1186,40 @@ fn apply_with_snapshot_and_claude(
                     && (is_continue || *mtime + 2.0 >= start_sec as f64)
             }) {
                 sessions[idx].pid = Some(pid);
+                sessions[idx].pid_started_at = (start_sec > 0).then_some(start_sec);
                 sessions[idx].live = true;
                 claimed_pids.insert(pid);
                 claimed_sessions.insert(idx);
             }
         }
+    }
+}
+
+/// Returns the Unix epoch start time (seconds) of a live OS process, if available.
+pub fn process_start_sec(pid: u32) -> Option<u64> {
+    if pid == 0 {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos_proc::proc_start_sec(pid as i32)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let after_comm = stat.rsplit_once(')')?.1;
+        let ticks: u64 = after_comm.split_whitespace().nth(19)?.parse().ok()?;
+        let proc_stat = std::fs::read_to_string("/proc/stat").ok()?;
+        let btime: u64 = proc_stat
+            .lines()
+            .find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())?;
+        let clk_tck: u64 = 100;
+        let sec = btime.saturating_add(ticks / clk_tck);
+        (sec > 0).then_some(sec)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
     }
 }
 
@@ -1184,6 +1252,7 @@ pub fn apply(sessions: &mut [SessionInfo], home: &Path) {
             if is_process_tracked_runtime(&s.source) {
                 s.live = false;
                 s.pid = None;
+                s.pid_started_at = None;
             }
         }
         return;
@@ -1220,6 +1289,7 @@ mod tests {
             status_tag: "done".to_owned(),
             live: false,
             pid: None,
+            pid_started_at: None,
             first_user_msg: String::new(),
             last_user_msg: String::new(),
             last_agent_msg: String::new(),

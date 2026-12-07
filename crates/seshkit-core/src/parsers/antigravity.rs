@@ -390,6 +390,7 @@ pub struct AntigravityTurnTracker {
     pending_fifo: Vec<String>,
     call_meta: HashMap<String, (String, serde_json::Map<String, Value>, bool)>,
     pub pending_async: HashMap<String, String>,
+    pending_async_created_at: HashMap<String, f64>,
     timer_watches: HashMap<String, String>,
     completed_async: HashSet<String>,
     pub tail_type: String,
@@ -432,6 +433,60 @@ impl AntigravityTurnTracker {
             .any(|tok| !tok.starts_with("call:"))
     }
 
+    /// Removes pending async tasks whose recorded launch timestamp strictly predates `cutoff_ts`
+    /// (for example, orphaned background tasks from a previous exited `agy` process).
+    pub fn prune_async_before(&mut self, cutoff_ts: f64) {
+        if !(cutoff_ts > 0.0 && cutoff_ts.is_finite()) {
+            return;
+        }
+        let stale: Vec<String> = self
+            .pending_async
+            .keys()
+            .filter(|tok| {
+                self.pending_async_created_at
+                    .get(*tok)
+                    .copied()
+                    .is_some_and(|ts| ts > 0.0 && ts < cutoff_ts)
+            })
+            .cloned()
+            .collect();
+        for tok in stale {
+            self.resolve_async_token(&tok);
+        }
+    }
+
+    /// Returns non-synthetic pending async tokens launched at or after `min_ts` (or without timestamp).
+    pub fn real_pending_async_since(&self, min_ts: Option<f64>) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .pending_async
+            .keys()
+            .filter(|tok| {
+                !tok.starts_with("call:")
+                    && min_ts.is_none_or(|cutoff| {
+                        self.pending_async_created_at
+                            .get(*tok)
+                            .copied()
+                            .is_none_or(|ts| ts <= 0.0 || ts >= cutoff)
+                    })
+            })
+            .cloned()
+            .collect();
+        out.sort();
+        out
+    }
+
+    pub fn has_real_pending_async_since(&self, min_ts: Option<f64>) -> bool {
+        self.pending_async.keys().any(|tok| {
+            !tok.starts_with("call:")
+                && min_ts.is_none_or(|cutoff| {
+                    self.pending_async_created_at
+                        .get(tok)
+                        .copied()
+                        .is_none_or(|ts| ts <= 0.0 || ts >= cutoff)
+                })
+        })
+    }
+
     fn reset_turn(&mut self, clear_async: bool) {
         self.issued_calls.clear();
         self.answered_calls.clear();
@@ -440,6 +495,7 @@ impl AntigravityTurnTracker {
         self.call_meta.clear();
         if clear_async {
             self.pending_async.clear();
+            self.pending_async_created_at.clear();
             self.timer_watches.clear();
             self.completed_async.clear();
         }
@@ -451,6 +507,7 @@ impl AntigravityTurnTracker {
             return;
         }
         self.pending_async.remove(tok);
+        self.pending_async_created_at.remove(tok);
         self.timer_watches.remove(tok);
         self.completed_async.insert(tok.to_string());
         let expired: Vec<String> = self
@@ -461,6 +518,7 @@ impl AntigravityTurnTracker {
             .collect();
         for tid in expired {
             self.pending_async.remove(&tid);
+            self.pending_async_created_at.remove(&tid);
             self.timer_watches.remove(&tid);
             self.completed_async.insert(tid);
         }
@@ -735,6 +793,14 @@ impl AntigravityTurnTracker {
                         } else {
                             "bg_task"
                         };
+                        if let Some(ts) = parse_json_timestamp(
+                            row.get("created_at").or_else(|| row.get("timestamp")),
+                        ) {
+                            if ts > 0.0 && ts.is_finite() {
+                                self.pending_async_created_at
+                                    .insert(async_token.clone(), ts);
+                            }
+                        }
                         self.pending_async
                             .insert(async_token.clone(), async_kind.to_string());
                         if !watch.is_empty() && !watch.eq_ignore_ascii_case("never") {
@@ -1418,6 +1484,7 @@ fn parse_transcript_raw(
         status_tag: status_tag.to_string(),
         live: false,
         pid: None,
+        pid_started_at: None,
         first_user_msg: clipped_first,
         last_user_msg: clipped_user,
         last_agent_msg: clipped_agent,

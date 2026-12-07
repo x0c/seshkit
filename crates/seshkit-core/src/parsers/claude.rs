@@ -506,6 +506,7 @@ fn parse_session_file_raw(
         status_tag: status_tag.to_string(),
         live: false,
         pid: None,
+        pid_started_at: None,
         first_user_msg: clipped_first,
         last_user_msg: clipped_user,
         last_agent_msg: clipped_agent,

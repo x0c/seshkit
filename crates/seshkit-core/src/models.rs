@@ -277,6 +277,8 @@ pub struct SessionInfo {
     pub status_tag: String,
     pub live: bool,
     pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid_started_at: Option<u64>,
     pub first_user_msg: String,
     pub last_user_msg: String,
     pub last_agent_msg: String,

@@ -269,6 +269,7 @@ fn parse_wire_file(
         status_tag: status_tag.to_string(),
         live: false,
         pid: None,
+        pid_started_at: None,
         first_user_msg: clip_chars(&first_user, EXCERPT_LIMIT),
         last_user_msg: clip_chars(&last_user, EXCERPT_LIMIT),
         last_agent_msg: clip_chars(&last_agent, EXCERPT_LIMIT),

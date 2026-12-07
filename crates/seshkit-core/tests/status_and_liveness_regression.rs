@@ -561,3 +561,56 @@ fn effective_session_time_completion_id_and_error_taxonomy_match_contract() {
         ("user_interrupt", Some(false))
     );
 }
+
+#[test]
+fn antigravity_turn_tracker_prunes_pre_restart_orphaned_async_tasks() {
+    let mut tr = AntigravityTurnTracker::new();
+    // Old orphaned background task from a previous process at 10:00:00Z
+    tr.observe(
+        &json!({
+            "step_index": 155,
+            "type": "GENERIC",
+            "status": "RUNNING",
+            "created_at": "2026-12-07T09:59:32Z",
+            "content": "Tool is running as a background task with task id: cid/task-155"
+        }),
+        1,
+    );
+    // New task launched after process restart at 11:20:00Z
+    tr.observe(
+        &json!({
+            "step_index": 170,
+            "type": "GENERIC",
+            "status": "RUNNING",
+            "created_at": "2026-12-07T11:20:32Z",
+            "content": "Tool is running as a background task with task id: cid/task-170"
+        }),
+        2,
+    );
+
+    // Cutoff at 11:19:00Z (process restarted at 11:19:03Z)
+    let cutoff = 1_796_642_340.0; // 2026-12-07T11:19:00Z
+    assert_eq!(
+        tr.real_pending_async_since(Some(cutoff)),
+        vec!["cid/task-170".to_string()]
+    );
+    assert!(tr.has_real_pending_async_since(Some(cutoff)));
+
+    tr.prune_async_before(cutoff);
+    assert_eq!(tr.real_pending_async(), vec!["cid/task-170".to_string()]);
+
+    // If cutoff is after both tasks, none remain
+    tr.prune_async_before(1_796_650_000.0);
+    assert!(!tr.has_real_pending_async());
+}
+
+#[test]
+fn liveness_process_start_sec_reports_current_process() {
+    let started = seshkit_core::liveness::process_start_sec(std::process::id());
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    assert!(
+        started.is_some_and(|s| s > 1_700_000_000),
+        "expected valid Unix epoch start_sec for current process, got {started:?}"
+    );
+    assert_eq!(seshkit_core::liveness::process_start_sec(0), None);
+}

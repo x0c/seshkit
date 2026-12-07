@@ -236,6 +236,7 @@ fn parse_chat_raw(dir: &Path, home: &Path) -> Option<SessionInfo> {
         status_tag: status_tag.into(),
         live: false,
         pid: None,
+        pid_started_at: None,
         first_user_msg: clip_chars(first, EXCERPT_LIMIT),
         last_user_msg: clip_chars(last, EXCERPT_LIMIT),
         last_agent_msg: String::new(),
