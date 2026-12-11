@@ -16,6 +16,24 @@ The snapshot CLI envelope and existing schemas remain backward-compatible; new
 fields are additive. Examples are application recipes, not additional stable CLI
 commands or a new typed JSON schema.
 
+## Resolve a session before reading by path
+
+With the standalone Rust CLI, use `seshkit show <runtime>:<full-id>` to resolve a
+session, or carry the runtime, ID, and native path together from a trusted list
+result. `seshkit read-history --runtime <runtime> --id <id> --path <path>` reads a
+caller-validated locator. A successful path-based read does not authenticate the
+supplied ID: file-backed parsers can rely on the path, while a shared store such
+as OpenCode uses the ID to select the rows. Do not combine an untrusted ID with a
+cached path and use the result to dispatch input or resume a session.
+
+In the 0.3.21 synthetic comparison, `show` rejected a wrong reference in all six
+sampled runtimes. The same bad ID with a known-good explicit path was accepted by
+the five sampled file-backed or per-session-store readers and rejected by OpenCode.
+The Cursor comparison also separated listing freshness from transcript ingestion:
+a newer `prompt_history.json` can make the list report pending while a non-empty
+`store.db` conversation still ends at the earlier reply. This was reproduced on a
+synthetic store; a native live write was outside that probe.
+
 ## Stream messages
 
 Use the [message streaming guide](MESSAGE_STREAMING_GUIDE.md) for the additive
