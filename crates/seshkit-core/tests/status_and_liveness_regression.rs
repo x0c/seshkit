@@ -614,3 +614,48 @@ fn liveness_process_start_sec_reports_current_process() {
     );
     assert_eq!(seshkit_core::liveness::process_start_sec(0), None);
 }
+
+#[test]
+fn antigravity_turn_tracker_supersedes_unanswered_sync_tool_call_on_later_planner_response() {
+    let mut tr = AntigravityTurnTracker::new();
+    tr.observe(
+        &json!({"step_index": 1, "type": "USER_INPUT", "status": "DONE", "content": "<USER_REQUEST>ship build</USER_REQUEST>"}),
+        1,
+    );
+    // Step 2 issues a synchronous tool call whose result row (step 3) was dropped/skipped
+    // before SYSTEM_MESSAGE (step 4) and a subsequent PLANNER_RESPONSE (step 5).
+    tr.observe(
+        &json!({
+            "step_index": 2,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "xcodebuild"}}]
+        }),
+        2,
+    );
+    assert_eq!(tr.status_tag(None, "ship build"), STATUS_PENDING);
+
+    tr.observe(
+        &json!({"step_index": 4, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE", "content": "<SYSTEM_MESSAGE>Reminder</SYSTEM_MESSAGE>"}),
+        3,
+    );
+    tr.observe(
+        &json!({
+            "step_index": 5,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "tool_calls": [{"name": "update_steps", "args": {"steps": []}}]
+        }),
+        4,
+    );
+    tr.observe(
+        &json!({"step_index": 6, "type": "GENERIC", "status": "DONE", "content": "OK"}),
+        5,
+    );
+    tr.observe(
+        &json!({"step_index": 7, "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Delivered Build 36.", "tool_calls": []}),
+        6,
+    );
+    assert_eq!(tr.open_tool_calls(), 0);
+    assert_eq!(tr.status_tag(None, "ship build"), STATUS_DONE);
+}

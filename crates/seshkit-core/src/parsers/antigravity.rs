@@ -710,6 +710,13 @@ impl AntigravityTurnTracker {
             } else {
                 content_text
             };
+            // A subsequent PLANNER_RESPONSE proves the planner loop moved past any synchronous
+            // tool calls from an earlier step (e.g. a dropped/errored intermediate step without
+            // a JSONL tool-result row). Backgrounded tasks live in `pending_async` and remain open.
+            for stale in self.pending_fifo.drain(..) {
+                self.answered_calls.insert(stale);
+            }
+            self.pending_by_step.clear();
             for (index, call) in valid_calls.iter().enumerate() {
                 let step_label = step_val
                     .map(|s| s.to_string())
