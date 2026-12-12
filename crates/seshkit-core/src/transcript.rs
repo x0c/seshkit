@@ -536,7 +536,7 @@ fn load_antigravity_events(
             "USER_INPUT" if ag::is_human_user_row(&entry) => {
                 pending.clear();
                 if let Some(raw) = entry["content"].as_str() {
-                    sink.push_text("user_message", ts, ag::unwrap_user_request(raw));
+                    sink.push_text("user_message", ts, ag::unwrap_user_request_with_media(raw));
                 }
             }
             "PLANNER_RESPONSE" => {
