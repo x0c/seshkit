@@ -208,28 +208,15 @@ fn antigravity_presence_lock_id(path: &str) -> Option<&str> {
     None
 }
 
-fn antigravity_conv_db_id(path: &str) -> Option<&str> {
-    let p = Path::new(path);
-    let parent_name = p
-        .parent()
-        .and_then(|d| d.file_name())
-        .and_then(|s| s.to_str())?;
-    let name = p.file_name()?.to_str()?;
-    if parent_name == "conversations" {
-        let stem = name
-            .strip_suffix(".db-wal")
-            .or_else(|| name.strip_suffix(".db-shm"))
-            .or_else(|| name.strip_suffix(".db"))?;
-        return is_uuid_like(stem).then_some(stem);
-    }
-    None
-}
-
-/// Extract Antigravity session ID from an open presence lock or conversation DB path:
+/// Extract Antigravity session ID from an open presence lock path:
 /// - `.../<root>/presence/<session_id>.lock`
-/// - `.../<root>/conversations/<uuid>.db` (or `.db-wal` / `.db-shm`)
+///
+/// Historical `conversations/<uuid>.db*` files are intentionally excluded: a newly started
+/// bare `agy` process opens hundreds of historical conversation DBs in parallel during
+/// startup `ListConversations` before creating its own conversation, which would falsely
+/// bind the new PID to an unrelated historical session.
 fn antigravity_presence_session_id(path: &str) -> Option<&str> {
-    antigravity_presence_lock_id(path).or_else(|| antigravity_conv_db_id(path))
+    antigravity_presence_lock_id(path)
 }
 
 fn normalize_cursor_store_open_path(path: &str) -> Option<String> {
@@ -970,11 +957,6 @@ fn apply_with_snapshot_and_claude(
                     .entry(("antigravity", session_id.to_owned()))
                     .or_default()
                     .push(*pid);
-            } else if let Some(session_id) = antigravity_conv_db_id(path) {
-                by_open_db
-                    .entry(("antigravity", session_id.to_owned()))
-                    .or_default()
-                    .push(*pid);
             }
         }
     }
@@ -1048,7 +1030,7 @@ fn apply_with_snapshot_and_claude(
         }
     }
 
-    // Pass 2: Open conversation DB (Antigravity `conversations/<uuid>.db*`, Cursor subagent parent).
+    // Pass 2: Open secondary DBs (Cursor subagent parent).
     for (idx, session) in sessions.iter_mut().enumerate() {
         if claimed_sessions.contains(&idx) {
             continue;
@@ -1391,13 +1373,13 @@ mod tests {
             antigravity_presence_session_id(
                 "/Users/me/.gemini/antigravity-cli/conversations/f938d3fc-5df3-4dd5-b02f-aab8a1439ce0.db"
             ),
-            Some("f938d3fc-5df3-4dd5-b02f-aab8a1439ce0")
+            None
         );
         assert_eq!(
             antigravity_presence_session_id(
                 "/Users/me/.gemini/antigravity-cli/conversations/f938d3fc-5df3-4dd5-b02f-aab8a1439ce0.db-wal"
             ),
-            Some("f938d3fc-5df3-4dd5-b02f-aab8a1439ce0")
+            None
         );
         assert_eq!(
             antigravity_presence_session_id(
@@ -1608,6 +1590,52 @@ mod tests {
         apply_with_snapshot(&mut sessions, &procs, &open_paths, &HashMap::new());
         assert!(sessions[0].live);
         assert_eq!(sessions[0].pid, Some(5000));
+    }
+
+    #[test]
+    fn antigravity_startup_list_conversations_db_scan_never_claims_historical_session() {
+        let mut sessions = vec![stub_session(
+            "antigravity",
+            "933fa3f6-14ea-4335-91fe-62e46054e02e",
+            "/tmp/agy/brain/933fa3f6-14ea-4335-91fe-62e46054e02e/.system_generated/logs/transcript_full.jsonl",
+            "/Users/me/Codes/PocketDesktop",
+            1795708238.0,
+        )];
+        let mut procs = HashMap::new();
+        // Newly spawned bare `agy` running startup `ListConversations` before creating its own conversation.
+        procs.insert(
+            92468,
+            ProcInfo {
+                runtime: "antigravity",
+                start_sec: 1797066895,
+                args: vec![
+                    "agy".into(),
+                    "--dangerously-skip-permissions".into(),
+                    "--model".into(),
+                    "gemini-4-neon-high".into(),
+                ],
+                cwd: Some("/Users/me/Codes/Corral".into()),
+            },
+        );
+        let open_paths = vec![
+            (
+                92468,
+                "/tmp/agy/conversations/933fa3f6-14ea-4335-91fe-62e46054e02e.db".into(),
+            ),
+            (
+                92468,
+                "/tmp/agy/conversations/933fa3f6-14ea-4335-91fe-62e46054e02e.db-wal".into(),
+            ),
+            (
+                92468,
+                "/tmp/agy/conversations/933fa3f6-14ea-4335-91fe-62e46054e02e.db-shm".into(),
+            ),
+        ];
+        apply_with_snapshot(&mut sessions, &procs, &open_paths, &HashMap::new());
+        assert!(
+            !sessions[0].live && sessions[0].pid.is_none(),
+            "startup ListConversations DB reads must never claim a historical session as live"
+        );
     }
 
     #[test]
