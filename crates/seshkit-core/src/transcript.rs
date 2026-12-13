@@ -242,7 +242,20 @@ impl Sink {
 }
 
 pub fn classify_tool(name: &str) -> &'static str {
-    let low = name.to_lowercase();
+    let low = name.trim().to_lowercase();
+    if matches!(
+        low.as_str(),
+        "askuserquestion"
+            | "askquestion"
+            | "ask_question"
+            | "request_user_input"
+            | "request_user_input_async"
+            | "question"
+    ) || low.ends_with(":ask_question")
+        || low.ends_with("/ask_question")
+    {
+        return "question";
+    }
     if low.contains("bash")
         || low.contains("shell")
         || low.contains("exec")
@@ -781,5 +794,22 @@ mod tests {
         let mut summary = serde_value;
         summary.as_object_mut().unwrap().remove("output");
         assert_eq!(compact.events.pop().unwrap().into_json(), summary);
+    }
+
+    #[test]
+    fn classify_tool_recognizes_all_question_tools_and_excludes_ask_parent() {
+        for name in [
+            "AskUserQuestion",
+            "AskQuestion",
+            "ask_question",
+            "cursor/ask_question",
+            "default_api:ask_question",
+            "request_user_input",
+            "request_user_input_async",
+            "question",
+        ] {
+            assert_eq!(classify_tool(name), "question", "tool={name}");
+        }
+        assert_eq!(classify_tool("ask_parent"), "other");
     }
 }

@@ -464,15 +464,23 @@ impl CodexActivity {
                     "unassigned"
                 });
 
-                if ev.kind == "tool_call" && ev.name.as_deref() == Some("request_user_input") {
+                if ev.kind == "tool_call"
+                    && matches!(
+                        ev.name.as_deref(),
+                        Some("request_user_input" | "request_user_input_async")
+                    )
+                {
+                    let is_sync = ev.name.as_deref() == Some("request_user_input");
                     ev.interaction = Some(Interaction {
                         purpose: "question",
                         resolution: "pending",
                         request_id: call_id.clone(),
                         evidence: line_evidence("native", line, "payload.name"),
                     });
-                    if let Some(cid) = call_id {
-                        self.pending_questions.insert(cid, seq - 1);
+                    if is_sync {
+                        if let Some(cid) = call_id {
+                            self.pending_questions.insert(cid, seq - 1);
+                        }
                     }
                 } else if ev.kind == "tool_result" {
                     if let Some(cid) = call_id.as_deref() {
