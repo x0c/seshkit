@@ -21,6 +21,7 @@ pub mod projection;
 pub mod relations;
 pub mod skills;
 pub mod stream;
+pub mod stream_native;
 pub mod timeutil;
 pub mod transcript;
 pub mod upgrade;
