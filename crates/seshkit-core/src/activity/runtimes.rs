@@ -1313,7 +1313,7 @@ pub(super) fn read_antigravity(id: &str, path: &Path) -> Result<ActivitySnapshot
                 pending.clear();
                 prev_assistant_text = None;
                 if let Some(raw) = entry["content"].as_str() {
-                    let text = ag::unwrap_user_request(raw);
+                    let text = ag::unwrap_user_request_with_media(raw);
                     if !text.is_empty() {
                         span.push_human_user(
                             ts,
@@ -2456,6 +2456,56 @@ mod tests {
         );
         assert_eq!(csnap["events"][3]["result"]["status"], "ok");
         drop(cconn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn antigravity_activity_preserves_uploaded_media_paths() {
+        let dir = std::env::temp_dir().join(format!("seshkit-ag-media-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let transcript = dir.join("transcript.jsonl");
+        let lines = [
+            json!({
+                "step_index": 1,
+                "source": "USER",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-12-13T05:36:41Z",
+                "content": "<USER_REQUEST>\n没有看到图 给我修复\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe user has uploaded 1 image(s):\n- /tmp/brain/abc/.user_uploaded/uploaded_media_1.jpg\nYou can embed this image in an artifact.\n</ADDITIONAL_METADATA>"
+            }),
+            json!({
+                "step_index": 2,
+                "source": "USER",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-12-13T05:37:00Z",
+                "content": "<USER_REQUEST>\n\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe user has uploaded 1 image(s):\n- /tmp/brain/abc/.user_uploaded/uploaded_media_2.png\n</ADDITIONAL_METADATA>"
+            }),
+        ];
+        let body = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        std::fs::write(&transcript, body).unwrap();
+
+        let snap: Value =
+            serde_json::to_value(read_activity("antigravity", "ag-media-1", &transcript).unwrap())
+                .unwrap();
+        let events = snap["events"].as_array().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["type"], "user_message");
+        assert_eq!(
+            events[0]["text"],
+            "没有看到图 给我修复\n/tmp/brain/abc/.user_uploaded/uploaded_media_1.jpg"
+        );
+        assert_eq!(events[1]["type"], "user_message");
+        assert_eq!(
+            events[1]["text"],
+            "/tmp/brain/abc/.user_uploaded/uploaded_media_2.png"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
