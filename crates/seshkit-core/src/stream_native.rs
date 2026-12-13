@@ -219,7 +219,7 @@ impl NativeEventNormalizer {
         let rt = runtime.trim().to_ascii_lowercase();
         if !matches!(
             rt.as_str(),
-            "claude" | "codex" | "opencode" | "cursor" | "pi" | "kimi"
+            "claude" | "codex" | "opencode" | "cursor" | "pi" | "kimi" | "antigravity"
         ) {
             return Err(format!("native streaming is unsupported for runtime: {rt}"));
         }
@@ -394,6 +394,7 @@ impl NativeEventNormalizer {
         let data = as_obj(event_obj.get("data")).or_else(|| as_obj(event_obj.get("properties")));
         let scope = as_non_empty_string(event_obj.get("session_id"))
             .or_else(|| as_non_empty_string(event_obj.get("sessionID")))
+            .or_else(|| params.and_then(|p| as_non_empty_string(p.get("sessionId"))))
             .or_else(|| params.and_then(|p| as_non_empty_string(p.get("threadId"))))
             .or_else(|| data.and_then(|d| as_non_empty_string(d.get("sessionID"))))
             .or_else(|| data.and_then(|d| as_non_empty_string(d.get("session_id"))));
@@ -415,6 +416,14 @@ impl NativeEventNormalizer {
             self.seen.insert(eid, ());
         }
 
+        // Standard ACP v1 notifications normalize uniformly across all runtimes.
+        if matches!(
+            as_str(event_obj.get("method")),
+            "session/update" | "acp/turn_completed" | "acp/error"
+        ) {
+            return self.normalize_acp(event_obj);
+        }
+
         match self.runtime.as_str() {
             "codex" => self.normalize_codex(event_obj),
             "opencode" => self.normalize_opencode(event_obj),
@@ -423,6 +432,124 @@ impl NativeEventNormalizer {
             "cursor" => self.normalize_cursor(event_obj),
             _ => Ok(Vec::new()),
         }
+    }
+
+    fn normalize_acp(&mut self, raw: &Map<String, Value>) -> Result<Vec<NativeUpdate>, String> {
+        let method = as_str(raw.get("method"));
+        let params = as_obj(raw.get("params"));
+        let turn_id = params
+            .and_then(|p| as_non_empty_string(p.get("turnId")))
+            .or_else(|| {
+                if !self.message.is_empty() {
+                    Some(self.message.clone())
+                } else {
+                    None
+                }
+            });
+
+        if method == "session/update" {
+            let Some(update) = params.and_then(|p| as_obj(p.get("update"))) else {
+                return Ok(Vec::new());
+            };
+            let su = as_str(update.get("sessionUpdate"));
+            let tid = turn_id.unwrap_or_else(|| self.next_message(None));
+            self.message = tid.clone();
+            match su {
+                "agent_message_chunk" => {
+                    let content = as_obj(update.get("content"));
+                    let ctype = content.map(|c| as_str(c.get("type"))).unwrap_or("");
+                    if ctype != "text" {
+                        return Ok(Vec::new());
+                    }
+                    let text = content
+                        .map(|c| as_str(c.get("text")).to_string())
+                        .unwrap_or_default();
+                    if text.is_empty() {
+                        return Ok(Vec::new());
+                    }
+                    return self.emit(
+                        format!("acp:{tid}:text"),
+                        NativeEventKind::AssistantMessage,
+                        Some(text),
+                        true,
+                        Some(false),
+                        Some(tid.clone()),
+                        Some(tid),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    );
+                }
+                "agent_thought_chunk" => {
+                    let content = as_obj(update.get("content"));
+                    let text = content
+                        .map(|c| as_str(c.get("text")).to_string())
+                        .unwrap_or_default();
+                    if text.is_empty() {
+                        return Ok(Vec::new());
+                    }
+                    return self.emit(
+                        format!("acp:{tid}:thinking"),
+                        NativeEventKind::Thinking,
+                        Some(text),
+                        true,
+                        Some(false),
+                        Some(tid.clone()),
+                        Some(tid),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    );
+                }
+                _ => return Ok(Vec::new()),
+            }
+        }
+
+        if method == "acp/turn_completed" {
+            let stop_reason = params
+                .map(|p| as_str(p.get("stopReason")))
+                .unwrap_or("end_turn");
+            let status = match stop_reason {
+                "end_turn" | "max_tokens" | "completed" => NativeOutcomeStatus::Done,
+                "cancelled" | "refused" | "error" | "failed" | "interrupted" => {
+                    NativeOutcomeStatus::Aborted
+                }
+                _ => NativeOutcomeStatus::Done,
+            };
+            let err = params.and_then(|p| p.get("error"));
+            let tid = turn_id.clone();
+            let mut updates = Vec::new();
+            if let Some(ref t) = tid {
+                let text_key = format!("acp:{t}:text");
+                if let Some(prev) = self.values.get(&text_key).cloned() {
+                    if prev.complete != Some(true) {
+                        let mut done = prev;
+                        done.complete = Some(true);
+                        self.values.insert(text_key, done.clone());
+                        updates.push(done);
+                    }
+                }
+            }
+            // Reset active turn identity so the next ACP turn starts a fresh draft key.
+            self.message.clear();
+            updates.extend(self.finish(status, err, tid, None)?);
+            return Ok(updates);
+        }
+
+        if method == "acp/error" {
+            let err = params.and_then(|p| p.get("error"));
+            let tid = turn_id;
+            self.message.clear();
+            return self.finish(NativeOutcomeStatus::Aborted, err, tid, None);
+        }
+
+        Ok(Vec::new())
     }
 
     fn normalize_codex(&mut self, raw: &Map<String, Value>) -> Result<Vec<NativeUpdate>, String> {
@@ -1429,6 +1556,70 @@ mod tests {
             }))
             .unwrap();
         assert_eq!(u3.len(), 1);
+        assert_eq!(norm.outcome.status, NativeOutcomeStatus::Done);
+    }
+
+    #[test]
+    fn acp_v1_normalizes_uniformly_across_antigravity_and_other_runtimes() {
+        let mut norm = NativeEventNormalizer::new("antigravity", "conv-1").unwrap();
+
+        // Foreign sessionId is filtered out.
+        let foreign = norm
+            .normalize(&json!({
+                "method": "session/update",
+                "params": {
+                    "sessionId": "conv-other",
+                    "turnId": "t1",
+                    "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "nope" } }
+                }
+            }))
+            .unwrap();
+        assert!(foreign.is_empty());
+
+        let u1 = norm
+            .normalize(&json!({
+                "method": "session/update",
+                "params": {
+                    "sessionId": "conv-1",
+                    "turnId": "t1",
+                    "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Hello " } }
+                }
+            }))
+            .unwrap();
+        assert_eq!(u1.len(), 1);
+        assert_eq!(u1[0].key, "acp:t1:text");
+        assert_eq!(
+            u1[0].event.as_ref().unwrap().text.as_deref(),
+            Some("Hello ")
+        );
+
+        let u2 = norm
+            .normalize(&json!({
+                "method": "session/update",
+                "params": {
+                    "sessionId": "conv-1",
+                    "turnId": "t1",
+                    "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "ACP!" } }
+                }
+            }))
+            .unwrap();
+        assert_eq!(
+            u2[0].event.as_ref().unwrap().text.as_deref(),
+            Some("Hello ACP!")
+        );
+
+        let done = norm
+            .normalize(&json!({
+                "method": "acp/turn_completed",
+                "params": { "sessionId": "conv-1", "turnId": "t1", "stopReason": "end_turn" }
+            }))
+            .unwrap();
+        assert_eq!(done.len(), 2);
+        assert_eq!(done[0].complete, Some(true));
+        assert_eq!(
+            done[1].event.as_ref().unwrap().kind,
+            NativeEventKind::Lifecycle
+        );
         assert_eq!(norm.outcome.status, NativeOutcomeStatus::Done);
     }
 
