@@ -504,9 +504,7 @@ impl NativeEventNormalizer {
                 "failed" | "interrupted" => NativeOutcomeStatus::Aborted,
                 _ => NativeOutcomeStatus::Unknown,
             };
-            let turn_id = turn
-                .and_then(|t| as_non_empty_string(t.get("id")))
-                .or(tid);
+            let turn_id = turn.and_then(|t| as_non_empty_string(t.get("id"))).or(tid);
             let err = turn.and_then(|t| t.get("error"));
             return self.finish(status, err, turn_id, None);
         }
@@ -918,8 +916,8 @@ impl NativeEventNormalizer {
                 _ => false,
             };
             if is_single {
-                let candidate = as_non_empty_string(msg.get("id"))
-                    .unwrap_or_else(|| self.message.clone());
+                let candidate =
+                    as_non_empty_string(msg.get("id")).unwrap_or_else(|| self.message.clone());
                 if let Some(&start) = self.claude_blocks.get(&candidate) {
                     return self.normalize_blocks(&msg, true, false, start);
                 }
@@ -927,7 +925,10 @@ impl NativeEventNormalizer {
             return self.normalize_blocks(&msg, true, false, 0);
         }
         if typ == "result" {
-            let is_err = raw.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+            let is_err = raw
+                .get("is_error")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let joined = raw
                 .get("errors")
                 .and_then(Value::as_array)
@@ -1011,7 +1012,9 @@ impl NativeEventNormalizer {
                     NativeEventKind::AssistantMessage
                 };
                 let text = block
-                    .map(|b| as_str(b.get(if is_thinking { "thinking" } else { "text" })).to_string())
+                    .map(|b| {
+                        as_str(b.get(if is_thinking { "thinking" } else { "text" })).to_string()
+                    })
                     .unwrap_or_default();
                 self.emit(
                     key,
@@ -1084,13 +1087,11 @@ impl NativeEventNormalizer {
             self.next_message(msg.and_then(|m| m.get("id")));
         }
         if matches!(typ, "message_start" | "message_update" | "message_end") {
-            let has_content = msg
-                .and_then(|m| m.get("content"))
-                .is_some_and(|c| match c {
-                    Value::Array(a) => !a.is_empty(),
-                    Value::String(s) => !s.is_empty(),
-                    _ => false,
-                });
+            let has_content = msg.and_then(|m| m.get("content")).is_some_and(|c| match c {
+                Value::Array(a) => !a.is_empty(),
+                Value::String(s) => !s.is_empty(),
+                _ => false,
+            });
             if typ == "message_update" && !has_content {
                 if let Some(delta) = as_obj(raw.get("assistantMessageEvent")) {
                     let dtype = as_str(delta.get("type"));
@@ -1227,7 +1228,10 @@ impl NativeEventNormalizer {
                     }
                 }
             }
-            let is_err = raw.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+            let is_err = raw
+                .get("is_error")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             updates.extend(self.finish(
                 if is_err {
                     NativeOutcomeStatus::Aborted
@@ -1263,7 +1267,10 @@ mod tests {
         assert_eq!(u1.len(), 1);
         assert_eq!(u1[0].key, "msg-1");
         assert_eq!(u1[0].complete, Some(false));
-        assert_eq!(u1[0].event.as_ref().unwrap().text.as_deref(), Some("Hello "));
+        assert_eq!(
+            u1[0].event.as_ref().unwrap().text.as_deref(),
+            Some("Hello ")
+        );
 
         let u2 = norm
             .normalize(&json!({
