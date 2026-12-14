@@ -1089,7 +1089,12 @@ fn apply_with_snapshot_and_claude(
         }
     }
 
-    // Pass 4a: Bare Pi TUI processes (`-c`/`--continue` or new session created at/after start_sec).
+    // Pass 4a: Bare Pi TUI processes (`-c`/`--continue` or new session created near start_sec).
+    // Pi records its session header `timestamp` at process initialization (~1-2s after `start_sec`),
+    // even if the first message is sent later. Bounding the creation window and picking the
+    // candidate closest to `start_sec` prevents an older bare/idle `pi` process in the same CWD
+    // from hijacking a newer exited session as a false `External live` match.
+    const BARE_PI_CREATION_WINDOW_SECS: f64 = 300.0;
     let mut bare_pi_procs: Vec<(u32, u64, String, bool)> = interactive_procs
         .iter()
         .filter(|(&pid, p)| {
@@ -1120,13 +1125,30 @@ fn apply_with_snapshot_and_claude(
         pi_candidates.sort_by(|a, b| b.3.total_cmp(&a.3));
 
         for (pid, start_sec, proc_cwd, is_continue) in bare_pi_procs {
-            if let Some(&(idx, _, _, _)) =
-                pi_candidates.iter().find(|(idx, s_cwd, created_ts, _)| {
-                    !claimed_sessions.contains(idx)
-                        && *s_cwd == proc_cwd
-                        && (is_continue || *created_ts + 2.0 >= start_sec as f64)
-                })
-            {
+            let start_f = start_sec as f64;
+            let matched = if is_continue {
+                pi_candidates
+                    .iter()
+                    .find(|(idx, s_cwd, _, _)| !claimed_sessions.contains(idx) && *s_cwd == proc_cwd)
+                    .map(|&(idx, _, _, _)| idx)
+            } else {
+                pi_candidates
+                    .iter()
+                    .filter(|(idx, s_cwd, created_ts, _)| {
+                        !claimed_sessions.contains(idx)
+                            && *s_cwd == proc_cwd
+                            && *created_ts + 2.0 >= start_f
+                            && *created_ts <= start_f + BARE_PI_CREATION_WINDOW_SECS
+                    })
+                    .min_by(|a, b| {
+                        (a.2 - start_f)
+                            .abs()
+                            .total_cmp(&(b.2 - start_f).abs())
+                            .then_with(|| b.3.total_cmp(&a.3))
+                    })
+                    .map(|&(idx, _, _, _)| idx)
+            };
+            if let Some(idx) = matched {
                 sessions[idx].pid = Some(pid);
                 sessions[idx].pid_started_at = (start_sec > 0).then_some(start_sec);
                 sessions[idx].live = true;
@@ -1695,5 +1717,73 @@ mod tests {
         assert!(sessions[1].live && sessions[1].pid == Some(4001));
         assert!(!sessions[2].live && sessions[2].pid.is_none());
         assert!(sessions[3].live && sessions[3].pid == Some(4003));
+    }
+
+    #[test]
+    fn bare_pi_prefers_session_created_near_start_and_never_hijacks_later_exited_session() {
+        // Case 1: Older bare `pi` (started at t=10_000) has its own session created at t=10_001,
+        // while a much newer exited session in the same CWD was created at t=80_000.
+        // The process must bind to its own session (t=10_001), never steal the newer one (t=80_000).
+        let mut sessions = vec![
+            stub_session("pi", "newer_exited", "/tmp/pi/newer.jsonl", "/tmp/proj", 80_500.0),
+            stub_session("pi", "own_session", "/tmp/pi/own.jsonl", "/tmp/proj", 10_001.0),
+            // Case 2: Another CWD where an old idle test `pi` (started at t=10_000) has no matching
+            // session near t=10_000, and an unrelated exited session was created 14h later.
+            stub_session("pi", "unrelated_later", "/tmp/pi/later.jsonl", "/tmp/corral", 60_000.0),
+        ];
+        let mut procs = HashMap::new();
+        procs.insert(
+            67695,
+            ProcInfo {
+                runtime: "pi",
+                start_sec: 10_000,
+                args: vec!["pi".into()],
+                cwd: Some("/tmp/proj".into()),
+            },
+        );
+        procs.insert(
+            67392,
+            ProcInfo {
+                runtime: "pi",
+                start_sec: 10_000,
+                args: vec!["pi".into()],
+                cwd: Some("/tmp/corral".into()),
+            },
+        );
+
+        apply_with_snapshot(&mut sessions, &procs, &[], &HashMap::new());
+        assert!(
+            !sessions[0].live && sessions[0].pid.is_none(),
+            "newer exited Pi session must not be hijacked by an older bare Pi process"
+        );
+        assert!(
+            sessions[1].live && sessions[1].pid == Some(67695),
+            "bare Pi process must match the session created closest to its start_sec"
+        );
+        assert!(
+            !sessions[2].live && sessions[2].pid.is_none(),
+            "stale bare Pi process with no session near start_sec must not mark a much later session live"
+        );
+    }
+
+    #[test]
+    fn bare_pi_continue_flag_still_matches_most_recent_session_in_cwd() {
+        let mut sessions = vec![
+            stub_session("pi", "latest_mod", "/tmp/pi/latest.jsonl", "/tmp/proj", 9_000.0),
+            stub_session("pi", "older_mod", "/tmp/pi/older.jsonl", "/tmp/proj", 5_000.0),
+        ];
+        let mut procs = HashMap::new();
+        procs.insert(
+            70001,
+            ProcInfo {
+                runtime: "pi",
+                start_sec: 20_000,
+                args: vec!["pi".into(), "-c".into()],
+                cwd: Some("/tmp/proj".into()),
+            },
+        );
+        apply_with_snapshot(&mut sessions, &procs, &[], &HashMap::new());
+        assert!(sessions[0].live && sessions[0].pid == Some(70001));
+        assert!(!sessions[1].live && sessions[1].pid.is_none());
     }
 }
