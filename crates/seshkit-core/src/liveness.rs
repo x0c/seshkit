@@ -1129,7 +1129,9 @@ fn apply_with_snapshot_and_claude(
             let matched = if is_continue {
                 pi_candidates
                     .iter()
-                    .find(|(idx, s_cwd, _, _)| !claimed_sessions.contains(idx) && *s_cwd == proc_cwd)
+                    .find(|(idx, s_cwd, _, _)| {
+                        !claimed_sessions.contains(idx) && *s_cwd == proc_cwd
+                    })
                     .map(|&(idx, _, _, _)| idx)
             } else {
                 pi_candidates
@@ -1725,11 +1727,29 @@ mod tests {
         // while a much newer exited session in the same CWD was created at t=80_000.
         // The process must bind to its own session (t=10_001), never steal the newer one (t=80_000).
         let mut sessions = vec![
-            stub_session("pi", "newer_exited", "/tmp/pi/newer.jsonl", "/tmp/proj", 80_500.0),
-            stub_session("pi", "own_session", "/tmp/pi/own.jsonl", "/tmp/proj", 10_001.0),
+            stub_session(
+                "pi",
+                "newer_exited",
+                "/tmp/pi/newer.jsonl",
+                "/tmp/proj",
+                80_500.0,
+            ),
+            stub_session(
+                "pi",
+                "own_session",
+                "/tmp/pi/own.jsonl",
+                "/tmp/proj",
+                10_001.0,
+            ),
             // Case 2: Another CWD where an old idle test `pi` (started at t=10_000) has no matching
             // session near t=10_000, and an unrelated exited session was created 14h later.
-            stub_session("pi", "unrelated_later", "/tmp/pi/later.jsonl", "/tmp/corral", 60_000.0),
+            stub_session(
+                "pi",
+                "unrelated_later",
+                "/tmp/pi/later.jsonl",
+                "/tmp/corral",
+                60_000.0,
+            ),
         ];
         let mut procs = HashMap::new();
         procs.insert(
@@ -1769,8 +1789,20 @@ mod tests {
     #[test]
     fn bare_pi_continue_flag_still_matches_most_recent_session_in_cwd() {
         let mut sessions = vec![
-            stub_session("pi", "latest_mod", "/tmp/pi/latest.jsonl", "/tmp/proj", 9_000.0),
-            stub_session("pi", "older_mod", "/tmp/pi/older.jsonl", "/tmp/proj", 5_000.0),
+            stub_session(
+                "pi",
+                "latest_mod",
+                "/tmp/pi/latest.jsonl",
+                "/tmp/proj",
+                9_000.0,
+            ),
+            stub_session(
+                "pi",
+                "older_mod",
+                "/tmp/pi/older.jsonl",
+                "/tmp/proj",
+                5_000.0,
+            ),
         ];
         let mut procs = HashMap::new();
         procs.insert(
