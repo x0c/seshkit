@@ -9,11 +9,9 @@ use std::fmt;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::time::Duration;
 
 use rayon::prelude::*;
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OpenFlags};
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
@@ -1113,13 +1111,9 @@ pub fn cursor_from_store(path: &Path) -> CountResult {
     if !path.is_file() {
         return Ok(None);
     }
-    let Ok(conn) = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ) else {
+    let Ok(conn) = crate::parsers::open_sqlite_ro_low_io(path, 500) else {
         return Ok(None);
     };
-    let _ = conn.busy_timeout(Duration::from_millis(500));
     let _ = conn.execute_batch("PRAGMA mmap_size = 4294967296;");
     let Ok(mut stmt) = conn.prepare("SELECT data FROM blobs WHERE substr(data, 1, 1) = X'7B'")
     else {
@@ -1287,7 +1281,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("store.db");
         {
-            let conn = Connection::open(&db).unwrap();
+            let conn = rusqlite::Connection::open(&db).unwrap();
             conn.execute_batch("CREATE TABLE blobs (id TEXT PRIMARY KEY, data BLOB);")
                 .unwrap();
             conn.execute("INSERT INTO blobs VALUES ('0', X'010203')", [])

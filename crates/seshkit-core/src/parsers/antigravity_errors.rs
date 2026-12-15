@@ -2,9 +2,11 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
-use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
+
+use crate::parsers::{open_sqlite_ro_low_io, sqlite_file_sig, SqliteFileSig};
 
 #[derive(Clone, Copy)]
 enum Wire<'a> {
@@ -117,34 +119,51 @@ pub(crate) fn companion_path(path: &Path) -> Option<PathBuf> {
     Some(brain.parent()?.join("conversations").join(name))
 }
 
+const ERROR_CACHE_MAX_ENTRIES: usize = 256;
+
+type ErrorCacheMap = HashMap<PathBuf, (SqliteFileSig, Vec<Value>)>;
+
+fn error_cache() -> &'static Mutex<ErrorCacheMap> {
+    static CACHE: OnceLock<Mutex<ErrorCacheMap>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn read(path: &Path) -> Option<VecDeque<Value>> {
     let db = companion_path(path)?;
-    if !db.is_file() {
-        return None;
+    let sig = sqlite_file_sig(&db)?;
+    {
+        let guard = error_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_sig, cached_rows)) = guard.get(&db) {
+            if *cached_sig == sig {
+                return Some(cached_rows.iter().cloned().collect());
+            }
+        }
     }
-    let conn = Connection::open_with_flags(
-        db,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .ok()?;
-    conn.busy_timeout(std::time::Duration::from_millis(200))
-        .ok()?;
+
+    let conn = open_sqlite_ro_low_io(&db, 200).ok()?;
     let max_idx: Option<i64> = conn
         .query_row("SELECT max(idx) FROM steps", [], |r| r.get(0))
         .ok()
         .flatten();
     let mut stmt = conn.prepare("SELECT idx,step_payload FROM steps WHERE step_type=17 AND length(step_payload) BETWEEN 1 AND 1048576 ORDER BY idx").ok()?;
     let mut rows = stmt.query([]).ok()?;
-    let mut out = VecDeque::new();
+    let mut out = Vec::new();
     while let Some(row) = rows.next().ok()? {
         if let (Ok(idx), Ok(raw)) = (row.get(0), row.get::<_, Vec<u8>>(1)) {
             let is_tail = max_idx == Some(idx);
             if let Some(decoded) = decode(idx, &raw, is_tail) {
-                out.push_back(decoded);
+                out.push(decoded);
             }
         }
     }
-    Some(out)
+    {
+        let mut guard = error_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= ERROR_CACHE_MAX_ENTRIES && !guard.contains_key(&db) {
+            guard.clear();
+        }
+        guard.insert(db, (sig, out.clone()));
+    }
+    Some(out.into_iter().collect())
 }
 
 pub fn merge_iter<'a>(

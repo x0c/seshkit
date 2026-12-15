@@ -6,7 +6,9 @@
 //! freshness stamps `(stamp_a, stamp_b)` avoids re-reading and re-parsing
 //! gigabytes of unchanged history on every `seshkit list` invocation.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -30,8 +32,96 @@ pub(crate) struct CacheWrite {
     pub payload: Option<String>,
 }
 
+const POOL_MAX_CONNS_PER_PATH: usize = 8;
+const POOL_MAX_PATHS: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileIdentity {
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+fn file_identity(path: &Path) -> Option<FileIdentity> {
+    let meta = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(FileIdentity {
+            dev: meta.dev(),
+            ino: meta.ino(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        Some(FileIdentity {})
+    }
+}
+
+fn should_pool_path(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        !path.starts_with(std::env::temp_dir())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+struct PooledEntry {
+    identity: FileIdentity,
+    conns: Vec<Connection>,
+}
+
+fn cache_pool() -> &'static Mutex<HashMap<PathBuf, PooledEntry>> {
+    static POOL: OnceLock<Mutex<HashMap<PathBuf, PooledEntry>>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 pub(crate) struct SessionMetaCache {
-    conn: Connection,
+    path: PathBuf,
+    identity: Option<FileIdentity>,
+    conn: Option<Connection>,
+}
+
+impl Drop for SessionMetaCache {
+    fn drop(&mut self) {
+        let Some(conn) = self.conn.take() else {
+            return;
+        };
+        let Some(identity) = self.identity else {
+            return;
+        };
+        if !should_pool_path(&self.path) {
+            return;
+        }
+        // Only return the handle if the underlying file still has the same inode
+        // (e.g., was not deleted/recreated by `corral cache clear`).
+        if file_identity(&self.path) != Some(identity) {
+            return;
+        }
+        let mut guard = cache_pool().lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= POOL_MAX_PATHS && !guard.contains_key(&self.path) {
+            guard.clear();
+        }
+        let entry = guard
+            .entry(self.path.clone())
+            .or_insert_with(|| PooledEntry {
+                identity,
+                conns: Vec::new(),
+            });
+        if entry.identity != identity {
+            entry.identity = identity;
+            entry.conns.clear();
+        }
+        if entry.conns.len() < POOL_MAX_CONNS_PER_PATH {
+            entry.conns.push(conn);
+        }
+    }
 }
 
 impl SessionMetaCache {
@@ -63,27 +153,63 @@ impl SessionMetaCache {
             return None;
         }
         let path = Self::cache_path(home);
+        if should_pool_path(&path) {
+            if let Some(cur_id) = file_identity(&path) {
+                let mut guard = cache_pool().lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(entry) = guard.get_mut(&path) {
+                    if entry.identity == cur_id {
+                        if let Some(conn) = entry.conns.pop() {
+                            return Some(Self {
+                                path,
+                                identity: Some(cur_id),
+                                conn: Some(conn),
+                            });
+                        }
+                    } else {
+                        entry.conns.clear();
+                    }
+                }
+            }
+        }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).ok()?;
         }
         let conn = Connection::open(&path).ok()?;
-        conn.execute_batch(
-            "PRAGMA journal_mode=WAL;
-             PRAGMA synchronous=NORMAL;
-             PRAGMA busy_timeout=250;
-             CREATE TABLE IF NOT EXISTS session_cache (
-                 runtime TEXT NOT NULL,
-                 cache_key TEXT NOT NULL,
-                 count_loops INTEGER NOT NULL,
-                 stamp_a INTEGER NOT NULL,
-                 stamp_b INTEGER NOT NULL,
-                 is_empty INTEGER NOT NULL,
-                 payload TEXT,
-                 PRIMARY KEY (runtime, cache_key, count_loops)
-             );",
-        )
-        .ok()?;
-        Some(Self { conn })
+        let _ = conn.execute_batch("PRAGMA busy_timeout=1500; PRAGMA synchronous=NORMAL;");
+        let journal_mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap_or_default();
+        if !journal_mode.eq_ignore_ascii_case("wal") {
+            let _ = conn.execute_batch("PRAGMA journal_mode=WAL;");
+        }
+        let has_table: bool = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_cache' LIMIT 1",
+                [],
+                |_| Ok(true),
+            )
+            .unwrap_or(false);
+        if !has_table {
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS session_cache (
+                     runtime TEXT NOT NULL,
+                     cache_key TEXT NOT NULL,
+                     count_loops INTEGER NOT NULL,
+                     stamp_a INTEGER NOT NULL,
+                     stamp_b INTEGER NOT NULL,
+                     is_empty INTEGER NOT NULL,
+                     payload TEXT,
+                     PRIMARY KEY (runtime, cache_key, count_loops)
+                 );",
+            )
+            .ok()?;
+        }
+        let identity = file_identity(&path);
+        Some(Self {
+            path,
+            identity,
+            conn: Some(conn),
+        })
     }
 
     pub(crate) fn get(
@@ -94,10 +220,10 @@ impl SessionMetaCache {
         stamp_b: i64,
         count_loops: bool,
     ) -> Option<Option<SessionInfo>> {
+        let conn = self.conn.as_ref()?;
         let loops_flag = i64::from(count_loops);
         let rt_key = versioned_runtime(runtime);
-        let mut stmt = self
-            .conn
+        let mut stmt = conn
             .prepare_cached(
                 "SELECT stamp_a, stamp_b, is_empty, payload
                  FROM session_cache
@@ -126,9 +252,12 @@ impl SessionMetaCache {
         if rows.is_empty() {
             return;
         }
+        let Some(conn) = self.conn.as_mut() else {
+            return;
+        };
         let loops_flag = i64::from(count_loops);
         let rt_key = versioned_runtime(runtime);
-        let Ok(tx) = self.conn.transaction() else {
+        let Ok(tx) = conn.transaction() else {
             return;
         };
         {

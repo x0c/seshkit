@@ -2,9 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::envelope::ApiError;
@@ -75,13 +74,7 @@ pub fn db_paths(home: &Path) -> Vec<PathBuf> {
 }
 
 pub fn connect_ro(path: &Path) -> Result<Connection, String> {
-    let conn = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| e.to_string())?;
-    let _ = conn.busy_timeout(Duration::from_millis(500));
-    Ok(conn)
+    crate::parsers::open_sqlite_ro_low_io(path, 500)
 }
 
 pub fn table_exists(conn: &Connection, name: &str) -> bool {

@@ -5,9 +5,8 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
 
-use rusqlite::{types::ValueRef, Connection, OpenFlags};
+use rusqlite::types::ValueRef;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -134,13 +133,7 @@ impl Sha256 {
 
 /// Read-only list-signature fingerprint across OpenCode's four tracked tables.
 pub fn content_fingerprint(db_path: &Path) -> Result<Vec<(String, u64, String)>, String> {
-    let conn = Connection::open_with_flags(
-        db_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|error| error.to_string())?;
-    conn.busy_timeout(Duration::from_millis(500))
-        .map_err(|error| error.to_string())?;
+    let conn = crate::parsers::open_sqlite_ro_low_io(db_path, 500)?;
     let _ = conn.execute_batch("PRAGMA query_only = ON; PRAGMA mmap_size = 4294967296;");
     let tx = conn
         .unchecked_transaction()
@@ -425,13 +418,7 @@ pub fn project_json(db_path: &Path, session_ids: &[String]) -> Result<String, St
     if session_ids.is_empty() {
         return serde_json::to_string(&aggregates).map_err(|error| error.to_string());
     }
-    let conn = Connection::open_with_flags(
-        db_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|error| error.to_string())?;
-    conn.busy_timeout(Duration::from_millis(500))
-        .map_err(|error| error.to_string())?;
+    let conn = crate::parsers::open_sqlite_ro_low_io(db_path, 500)?;
     let _ = conn.execute_batch("PRAGMA mmap_size = 4294967296;");
     let tx = conn
         .unchecked_transaction()
@@ -602,7 +589,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("seshkit_fp_{}_{nonce}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("opencode.db");
-        let conn = Connection::open(&db).unwrap();
+        let conn = rusqlite::Connection::open(&db).unwrap();
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, parent_id TEXT, time_archived INTEGER);

@@ -2,10 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::jsonl;
-use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -181,13 +179,9 @@ fn extract_kimi_perf(path: &Path) -> (usize, Vec<PerformanceRecord>) {
 }
 
 fn extract_opencode_perf(path: &Path, session_id: &str) -> (usize, Vec<PerformanceRecord>) {
-    let Ok(conn) = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ) else {
+    let Ok(conn) = crate::parsers::open_sqlite_ro_low_io(path, 250) else {
         return (0, Vec::new());
     };
-    let _ = conn.busy_timeout(Duration::from_millis(250));
     let Ok(mut stmt) = conn.prepare(
         "SELECT id, data FROM session_message WHERE session_id = ?1 AND type = 'assistant' ORDER BY seq ASC, id ASC",
     ) else {

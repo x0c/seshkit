@@ -659,3 +659,100 @@ fn antigravity_turn_tracker_supersedes_unanswered_sync_tool_call_on_later_planne
     assert_eq!(tr.open_tool_calls(), 0);
     assert_eq!(tr.status_tag(None, "ship build"), STATUS_DONE);
 }
+
+#[test]
+fn antigravity_summary_update_does_not_invalidate_unrelated_sessions_or_rewrite_idle_shm() {
+    let home = temp_home("agy-no-broadcast-inval");
+    let root = home.join(".gemini/antigravity-cli");
+    let cid_a = "11111111-1111-4111-8111-111111111111";
+    let cid_b = "22222222-2222-4222-8222-222222222222";
+    let convs = root.join("conversations");
+    std::fs::create_dir_all(&convs).unwrap();
+
+    for (cid, prompt) in [(cid_a, "Cold session A"), (cid_b, "Active session B")] {
+        let logs = root.join("brain").join(cid).join(".system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(
+            logs.join("transcript_full.jsonl"),
+            format!(
+                "{{\"step_index\":1,\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"created_at\":\"2026-12-06T05:00:00Z\",\"content\":\"<USER_REQUEST>{prompt}</USER_REQUEST>\"}}\n\
+                 {{\"step_index\":2,\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"2026-12-06T05:00:10Z\",\"content\":\"Done\",\"tool_calls\":[]}}\n"
+            ),
+        )
+        .unwrap();
+
+        let db_path = convs.join(format!("{cid}.db"));
+        let c = Connection::open(&db_path).unwrap();
+        c.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE trajectory_meta (trajectory_type INTEGER);
+             INSERT INTO trajectory_meta VALUES (1);
+             CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB);",
+        )
+        .unwrap();
+        c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+        drop(c);
+        // Leave 0-byte -wal and 32K -shm just like real idle Antigravity conversation DBs.
+        std::fs::write(convs.join(format!("{cid}.db-wal")), b"").unwrap();
+        std::fs::write(convs.join(format!("{cid}.db-shm")), vec![0u8; 32768]).unwrap();
+    }
+
+    let sum_db_path = root.join("conversation_summaries.db");
+    let sum_db = Connection::open(&sum_db_path).unwrap();
+    sum_db
+        .execute_batch(&format!(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT,
+                workspace_uris TEXT,
+                parent_conversation_id TEXT,
+                nesting_depth INTEGER,
+                status TEXT,
+                not_fully_idle INTEGER,
+                killed INTEGER,
+                last_modified_time TEXT
+             );
+             INSERT INTO conversation_summaries VALUES
+                ('{cid_a}', 'Cold A', '[\"file:///tmp\"]', '', 0, 'CASCADE_RUN_STATUS_IDLE', 0, 0, '2026-12-06 05:00:10+00:00'),
+                ('{cid_b}', 'Active B', '[\"file:///tmp\"]', '', 0, 'CASCADE_RUN_STATUS_IDLE', 1, 0, '2026-12-06 05:00:12+00:00');"
+        ))
+        .unwrap();
+
+    let parser = AntigravityParser;
+    let first = parser.scan_sessions(&scan_opts(&home)).unwrap();
+    assert_eq!(first.len(), 2);
+
+    // Record session A's -shm mtime after the first cold scan; it should never be rewritten again.
+    let shm_a = convs.join(format!("{cid_a}.db-shm"));
+    let shm_a_mtime_before = std::fs::metadata(&shm_a).unwrap().modified().unwrap();
+
+    // Sleep briefly so any filesystem write to -shm would visibly advance its mtime.
+    std::thread::sleep(std::time::Duration::from_millis(25));
+
+    // Mutate ONLY session B in conversation_summaries.db (simulating active agent B finishing).
+    sum_db
+        .execute(
+            "UPDATE conversation_summaries SET not_fully_idle = 0, last_modified_time = '2026-12-06 05:00:30+00:00' WHERE conversation_id = ?1",
+            [cid_b],
+        )
+        .unwrap();
+
+    let second = parser.scan_sessions(&scan_opts(&home)).unwrap();
+    assert_eq!(second.len(), 2);
+    let row_b = second.iter().find(|s| s.id == cid_b).unwrap();
+    assert_eq!(
+        row_b.status_tag, STATUS_DONE,
+        "session B must still invalidate and transition to STATUS_DONE"
+    );
+
+    // Session A's -shm must remain completely untouched (0 bytes written).
+    let shm_a_mtime_after = std::fs::metadata(&shm_a).unwrap().modified().unwrap();
+    assert_eq!(
+        shm_a_mtime_before, shm_a_mtime_after,
+        "unrelated cold session A must not have its .db-shm rewritten when session B updates"
+    );
+
+    drop(sum_db);
+    let _ = std::fs::remove_dir_all(home);
+}

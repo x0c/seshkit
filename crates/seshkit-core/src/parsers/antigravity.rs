@@ -2,10 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 use rayon::prelude::*;
-use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::envelope::ApiError;
@@ -16,7 +16,10 @@ use crate::models::{
     STATUS_PENDING,
 };
 use crate::parsers::cache::{finalize_session, fnv1a_bytes, CacheWrite, SessionMetaCache};
-use crate::parsers::{file_mtime_and_size, parse_json_timestamp, RuntimeParser, ScanOptions};
+use crate::parsers::{
+    file_mtime_and_size, open_sqlite_ro_low_io, parse_json_timestamp, sqlite_file_sig,
+    RuntimeParser, ScanOptions, SqliteFileSig,
+};
 use crate::timeutil::format_message_time;
 
 pub const ROOT_NAMES: &[&str] = &[
@@ -1045,90 +1048,205 @@ pub fn cwd_from_workspace_uris(raw: &str) -> Option<String> {
     decode_file_uri(stripped)
 }
 
-pub fn read_summary_meta(root: &Path, cid: &str) -> SummaryMeta {
-    let db = root.join("conversation_summaries.db");
-    if !db.is_file() {
-        return SummaryMeta::default();
-    }
-    let Ok(conn) = Connection::open_with_flags(
-        &db,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ) else {
-        return SummaryMeta::default();
-    };
-    let _ = conn.busy_timeout(Duration::from_millis(500));
+#[derive(Default, Debug, Clone)]
+struct SummaryEntry {
+    meta: SummaryMeta,
+    title: Option<String>,
+}
 
-    let mut meta = SummaryMeta::default();
+const SUMMARY_CACHE_MAX_ROOTS: usize = 8;
+
+type SummaryTableCache = HashMap<PathBuf, (SqliteFileSig, Arc<HashMap<String, SummaryEntry>>)>;
+
+fn summary_table_cache() -> &'static Mutex<SummaryTableCache> {
+    static CACHE: OnceLock<Mutex<SummaryTableCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn load_summary_table(root: &Path) -> Arc<HashMap<String, SummaryEntry>> {
+    let db = root.join("conversation_summaries.db");
+    let Some(sig) = sqlite_file_sig(&db) else {
+        return Arc::new(HashMap::new());
+    };
+    {
+        let guard = summary_table_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_sig, cached_map)) = guard.get(&db) {
+            if *cached_sig == sig {
+                return Arc::clone(cached_map);
+            }
+        }
+    }
+
+    let mut map: HashMap<String, SummaryEntry> = HashMap::new();
+    let Ok(conn) = open_sqlite_ro_low_io(&db, 500) else {
+        return Arc::new(map);
+    };
+
     if let Ok(mut stmt) = conn.prepare(
-        "SELECT workspace_uris, parent_conversation_id, nesting_depth, status, not_fully_idle, killed, last_modified_time \
-         FROM conversation_summaries WHERE conversation_id = ?1 LIMIT 1",
+        "SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth, status, not_fully_idle, killed, last_modified_time \
+         FROM conversation_summaries",
     ) {
-        if let Ok(row) = stmt.query_row([cid], |row| {
+        if let Ok(rows) = stmt.query_map([], |row| {
             let lmt = row
-                .get::<_, Option<String>>(6)
+                .get::<_, Option<String>>(8)
                 .ok()
                 .flatten()
                 .or_else(|| {
-                    row.get::<_, Option<f64>>(6)
+                    row.get::<_, Option<f64>>(8)
                         .ok()
                         .flatten()
                         .map(|f| f.to_string())
                 });
             Ok((
-                row.get::<_, Option<String>>(0)?,
+                row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<i64>>(2)?,
+                row.get::<_, Option<String>>(2)?,
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<i64>>(4)?,
-                row.get::<_, Option<i64>>(5)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<i64>>(6)?,
+                row.get::<_, Option<i64>>(7)?,
                 lmt,
             ))
         }) {
-            meta.cwd = row.0.as_deref().and_then(cwd_from_workspace_uris);
-            let has_parent = row.1.as_deref().is_some_and(|p| !p.trim().is_empty());
-            let has_depth = row.2.unwrap_or(0) > 0;
-            meta.is_subagent = has_parent || has_depth;
-            meta.status = row.3.unwrap_or_default();
-            meta.not_fully_idle = row.4.unwrap_or(0) != 0;
-            meta.killed = row.5.unwrap_or(0) != 0;
-            meta.last_modified_time = row.6;
+            for (cid, title_opt, uris, parent_cid, depth, status, nfi, killed, lmt) in rows.flatten()
+            {
+                let has_parent = parent_cid.as_deref().is_some_and(|p| !p.trim().is_empty());
+                let has_depth = depth.unwrap_or(0) > 0;
+                let title = title_opt
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                map.insert(
+                    cid,
+                    SummaryEntry {
+                        meta: SummaryMeta {
+                            cwd: uris.as_deref().and_then(cwd_from_workspace_uris),
+                            is_subagent: has_parent || has_depth,
+                            status: status.unwrap_or_default(),
+                            not_fully_idle: nfi.unwrap_or(0) != 0,
+                            killed: killed.unwrap_or(0) != 0,
+                            last_modified_time: lmt,
+                        },
+                        title,
+                    },
+                );
+            }
         }
     } else if let Ok(mut stmt) = conn.prepare(
-        "SELECT workspace_uris, parent_conversation_id, nesting_depth \
-         FROM conversation_summaries WHERE conversation_id = ?1 LIMIT 1",
+        "SELECT conversation_id, workspace_uris, parent_conversation_id, nesting_depth \
+         FROM conversation_summaries",
     ) {
-        if let Ok((uris, parent_cid, depth)) = stmt.query_row([cid], |row| {
+        if let Ok(rows) = stmt.query_map([], |row| {
             Ok((
-                row.get::<_, Option<String>>(0)?,
+                row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<i64>>(2)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<i64>>(3)?,
             ))
         }) {
-            meta.cwd = uris.as_deref().and_then(cwd_from_workspace_uris);
-            let has_parent = parent_cid.as_deref().is_some_and(|p| !p.trim().is_empty());
-            let has_depth = depth.unwrap_or(0) > 0;
-            meta.is_subagent = has_parent || has_depth;
+            for (cid, uris, parent_cid, depth) in rows.flatten() {
+                let has_parent = parent_cid.as_deref().is_some_and(|p| !p.trim().is_empty());
+                let has_depth = depth.unwrap_or(0) > 0;
+                map.insert(
+                    cid,
+                    SummaryEntry {
+                        meta: SummaryMeta {
+                            cwd: uris.as_deref().and_then(cwd_from_workspace_uris),
+                            is_subagent: has_parent || has_depth,
+                            ..SummaryMeta::default()
+                        },
+                        title: None,
+                    },
+                );
+            }
         }
-    } else if let Ok(mut stmt) = conn.prepare(
-        "SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ?1 LIMIT 1",
-    ) {
-        if let Ok(uris) = stmt.query_row([cid], |row| row.get::<_, Option<String>>(0)) {
-            meta.cwd = uris.as_deref().and_then(cwd_from_workspace_uris);
+        if let Ok(mut tstmt) =
+            conn.prepare("SELECT conversation_id, title FROM conversation_summaries")
+        {
+            if let Ok(trows) = tstmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            }) {
+                for (cid, title_opt) in trows.flatten() {
+                    if let Some(title) = title_opt
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                    {
+                        map.entry(cid).or_default().title = Some(title);
+                    }
+                }
+            }
         }
-    }
-
-    if !meta.is_subagent {
-        if let Ok(mut stmt) = conn.prepare(
-            "SELECT parent_id FROM conversation_parents WHERE conversation_id = ?1 LIMIT 1",
-        ) {
-            if let Ok(parent_id) = stmt.query_row([cid], |row| row.get::<_, Option<String>>(0)) {
-                if parent_id.as_deref().is_some_and(|p| !p.trim().is_empty()) {
-                    meta.is_subagent = true;
+    } else if let Ok(mut stmt) =
+        conn.prepare("SELECT conversation_id, workspace_uris FROM conversation_summaries")
+    {
+        if let Ok(rows) = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        }) {
+            for (cid, uris) in rows.flatten() {
+                map.insert(
+                    cid,
+                    SummaryEntry {
+                        meta: SummaryMeta {
+                            cwd: uris.as_deref().and_then(cwd_from_workspace_uris),
+                            ..SummaryMeta::default()
+                        },
+                        title: None,
+                    },
+                );
+            }
+        }
+        if let Ok(mut tstmt) =
+            conn.prepare("SELECT conversation_id, title FROM conversation_summaries")
+        {
+            if let Ok(trows) = tstmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            }) {
+                for (cid, title_opt) in trows.flatten() {
+                    if let Some(title) = title_opt
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                    {
+                        map.entry(cid).or_default().title = Some(title);
+                    }
                 }
             }
         }
     }
-    meta
+
+    if let Ok(mut stmt) =
+        conn.prepare("SELECT conversation_id, parent_id FROM conversation_parents")
+    {
+        if let Ok(rows) = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        }) {
+            for (cid, parent_id) in rows.flatten() {
+                if parent_id.as_deref().is_some_and(|p| !p.trim().is_empty()) {
+                    map.entry(cid).or_default().meta.is_subagent = true;
+                }
+            }
+        }
+    }
+
+    let arc = Arc::new(map);
+    {
+        let mut guard = summary_table_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= SUMMARY_CACHE_MAX_ROOTS && !guard.contains_key(&db) {
+            guard.clear();
+        }
+        guard.insert(db, (sig, Arc::clone(&arc)));
+    }
+    arc
+}
+
+pub fn read_summary_meta(root: &Path, cid: &str) -> SummaryMeta {
+    load_summary_table(root)
+        .get(cid)
+        .map(|entry| entry.meta.clone())
+        .unwrap_or_default()
 }
 
 pub struct AntigravityParser;
@@ -1161,25 +1279,9 @@ pub fn conv_id_and_root(path: &Path) -> Option<(String, Option<PathBuf>)> {
 }
 
 fn read_summary_title(root: &Path, cid: &str) -> Option<String> {
-    let db = root.join("conversation_summaries.db");
-    if !db.is_file() {
-        return None;
-    }
-    let conn = Connection::open_with_flags(
-        &db,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .ok()?;
-    let _ = conn.busy_timeout(Duration::from_millis(250));
-    conn.query_row(
-        "SELECT title FROM conversation_summaries WHERE conversation_id = ?1 LIMIT 1",
-        [cid],
-        |r| r.get::<_, Option<String>>(0),
-    )
-    .ok()
-    .flatten()
-    .map(|s| s.trim().to_string())
-    .filter(|s| !s.is_empty())
+    load_summary_table(root)
+        .get(cid)
+        .and_then(|entry| entry.title.clone())
 }
 
 pub(crate) fn unwrap_user_request(content: &str) -> String {
@@ -1308,50 +1410,11 @@ pub(crate) fn extract_error_text(entry: &Value) -> Option<String> {
     None
 }
 
-fn load_summary_titles(root: &Path) -> std::collections::HashMap<String, String> {
-    let mut map = std::collections::HashMap::new();
-    let db = root.join("conversation_summaries.db");
-    if !db.is_file() {
-        return map;
-    }
-    let Ok(conn) = Connection::open_with_flags(
-        &db,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ) else {
-        return map;
-    };
-    let _ = conn.busy_timeout(Duration::from_millis(250));
-    let Ok(mut stmt) = conn.prepare("SELECT conversation_id, title FROM conversation_summaries")
-    else {
-        return map;
-    };
-    if let Ok(rows) = stmt.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-    }) {
-        for (cid, title_opt) in rows.flatten() {
-            if let Some(title) = title_opt
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-            {
-                map.insert(cid, title);
-            }
-        }
-    }
-    map
-}
-
 fn is_side_question_db(root: &Path, cid: &str) -> bool {
     let db = root.join("conversations").join(format!("{cid}.db"));
-    if !db.is_file() {
-        return false;
-    }
-    let Ok(conn) = Connection::open_with_flags(
-        &db,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ) else {
+    let Ok(conn) = open_sqlite_ro_low_io(&db, 150) else {
         return false;
     };
-    let _ = conn.busy_timeout(Duration::from_millis(150));
     conn.query_row(
         "SELECT trajectory_type FROM trajectory_meta LIMIT 1",
         [],
@@ -1361,22 +1424,53 @@ fn is_side_question_db(root: &Path, cid: &str) -> bool {
     .is_some_and(|t| t == SIDE_QUESTION_TRAJECTORY_TYPE)
 }
 
-fn antigravity_cache_stamp(path: &Path, mtime: f64, size: u64) -> (i64, i64) {
+fn summary_entry_fingerprint(entry: Option<&SummaryEntry>) -> [u8; 8] {
+    let Some(e) = entry else {
+        return 0u64.to_le_bytes();
+    };
+    let flags = [
+        u8::from(e.meta.is_subagent),
+        u8::from(e.meta.not_fully_idle),
+        u8::from(e.meta.killed),
+    ];
+    let h = fnv1a_bytes(&[
+        e.meta.cwd.as_deref().unwrap_or("").as_bytes(),
+        e.meta.status.as_bytes(),
+        e.meta
+            .last_modified_time
+            .as_deref()
+            .unwrap_or("")
+            .as_bytes(),
+        e.title.as_deref().unwrap_or("").as_bytes(),
+        &flags,
+    ]);
+    (h as u64).to_le_bytes()
+}
+
+fn antigravity_cache_stamp(
+    path: &Path,
+    mtime: f64,
+    size: u64,
+    summary_entry: Option<&SummaryEntry>,
+) -> (i64, i64) {
     let mut extra_mtime: u64 = 0;
     let mut extra_size: u64 = size;
     if let Some((cid, Some(root))) = conv_id_and_root(path) {
         let conv_db = root.join("conversations").join(format!("{cid}.db"));
-        let conv_wal = root.join("conversations").join(format!("{cid}.db-wal"));
-        let sum_db = root.join("conversation_summaries.db");
-        let sum_wal = root.join("conversation_summaries.db-wal");
-        for p in [&conv_db, &conv_wal, &sum_db, &sum_wal] {
-            if let Some((m, s)) = file_mtime_and_size(p) {
-                extra_mtime ^= m.to_bits().rotate_left(7);
-                extra_size = extra_size.saturating_add(s);
-            }
+        if let Some(sig) = sqlite_file_sig(&conv_db) {
+            extra_mtime ^= (sig.db_mtime_ns as u64).rotate_left(7);
+            extra_mtime ^= (sig.wal_mtime_ns as u64).rotate_left(19);
+            extra_size = extra_size
+                .saturating_add(sig.db_len)
+                .saturating_add(sig.wal_len);
         }
     }
-    let stamp_a = fnv1a_bytes(&[&mtime.to_bits().to_le_bytes(), &extra_mtime.to_le_bytes()]);
+    let sum_fp = summary_entry_fingerprint(summary_entry);
+    let stamp_a = fnv1a_bytes(&[
+        &mtime.to_bits().to_le_bytes(),
+        &extra_mtime.to_le_bytes(),
+        &sum_fp,
+    ]);
     (stamp_a, extra_size as i64)
 }
 
@@ -1386,15 +1480,22 @@ fn parse_transcript_raw(
     size_bytes: u64,
     home: &Path,
     count_loops: bool,
+    prefetched_summary: Option<Option<&SummaryEntry>>,
 ) -> Option<SessionInfo> {
     let (cid, root_opt) = conv_id_and_root(path)?;
     let (summary_opt, native_title) = if let Some(ref root) = root_opt {
         if is_side_question_db(root, &cid) {
             return None;
         }
-        let meta = read_summary_meta(root, &cid);
-        let title = read_summary_title(root, &cid);
-        (Some(meta), title)
+        match prefetched_summary {
+            Some(Some(entry)) => (Some(entry.meta.clone()), entry.title.clone()),
+            Some(None) => (Some(SummaryMeta::default()), None),
+            None => {
+                let meta = read_summary_meta(root, &cid);
+                let title = read_summary_title(root, &cid);
+                (Some(meta), title)
+            }
+        }
     } else {
         (None, None)
     };
@@ -1597,17 +1698,26 @@ impl RuntimeParser for AntigravityParser {
         let scan_cap = opts.limit.saturating_mul(4).max(40);
         let candidates = &files[..files.len().min(scan_cap)];
 
-        let mut titles_by_root: std::collections::HashMap<
-            PathBuf,
-            std::collections::HashMap<String, String>,
-        > = std::collections::HashMap::new();
+        let mut summaries_by_root: HashMap<PathBuf, Arc<HashMap<String, SummaryEntry>>> =
+            HashMap::new();
         let mut cache = SessionMetaCache::open(&opts.home);
         let mut pending_writes: Vec<CacheWrite> = Vec::new();
         let mut sessions: Vec<SessionInfo> = Vec::new();
-        let mut misses: Vec<&(PathBuf, f64, u64)> = Vec::new();
+        let mut misses: Vec<(&PathBuf, f64, u64, Option<SummaryEntry>)> = Vec::new();
 
         for entry in candidates {
-            let (stamp_a, stamp_b) = antigravity_cache_stamp(&entry.0, entry.1, entry.2);
+            let cid_root = conv_id_and_root(&entry.0);
+            let summary_entry: Option<SummaryEntry> = cid_root.as_ref().and_then(|(cid, root)| {
+                root.as_ref().and_then(|r| {
+                    summaries_by_root
+                        .entry(r.clone())
+                        .or_insert_with(|| load_summary_table(r))
+                        .get(cid)
+                        .cloned()
+                })
+            });
+            let (stamp_a, stamp_b) =
+                antigravity_cache_stamp(&entry.0, entry.1, entry.2, summary_entry.as_ref());
             if let Some(cached) = cache.as_ref().and_then(|c| {
                 entry
                     .0
@@ -1615,22 +1725,13 @@ impl RuntimeParser for AntigravityParser {
                     .and_then(|key| c.get("antigravity", key, stamp_a, stamp_b, loop_count))
             }) {
                 if let Some(info) = cached {
-                    let title_override =
-                        conv_id_and_root(&entry.0)
-                            .and_then(|(_, root)| root)
-                            .map(|root| {
-                                titles_by_root
-                                    .entry(root.clone())
-                                    .or_insert_with(|| load_summary_titles(&root))
-                                    .get(&info.id)
-                                    .cloned()
-                            });
+                    let title_override = summary_entry.as_ref().map(|e| e.title.clone());
                     if let Some(done) = finalize_session(info, opts, title_override) {
                         sessions.push(done);
                     }
                 }
             } else {
-                misses.push(entry);
+                misses.push((&entry.0, entry.1, entry.2, summary_entry));
             }
         }
 
@@ -1638,14 +1739,21 @@ impl RuntimeParser for AntigravityParser {
         for chunk in misses.chunks(workers) {
             let parsed: Vec<_> = chunk
                 .par_iter()
-                .map(|(p, mtime, size)| {
-                    let raw = parse_transcript_raw(p, *mtime, *size, &opts.home, loop_count);
-                    (p, *mtime, *size, raw)
+                .map(|(p, mtime, size, summary_entry)| {
+                    let raw = parse_transcript_raw(
+                        p,
+                        *mtime,
+                        *size,
+                        &opts.home,
+                        loop_count,
+                        Some(summary_entry.as_ref()),
+                    );
+                    (*p, *mtime, *size, summary_entry.as_ref(), raw)
                 })
                 .collect();
-            for (p, mtime, size, raw) in parsed {
+            for (p, mtime, size, summary_entry, raw) in parsed {
                 if cache.is_some() {
-                    let (stamp_a, stamp_b) = antigravity_cache_stamp(p, mtime, size);
+                    let (stamp_a, stamp_b) = antigravity_cache_stamp(p, mtime, size, summary_entry);
                     let payload = raw
                         .as_ref()
                         .and_then(|info| serde_json::to_string(info).ok());

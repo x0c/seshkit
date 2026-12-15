@@ -253,12 +253,7 @@ fn cursor_subagent_parent_id(store_db_path: &str) -> Option<String> {
             return Some(id.to_owned());
         }
     }
-    let conn = rusqlite::Connection::open_with_flags(
-        store,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .ok()?;
-    let _ = conn.busy_timeout(std::time::Duration::from_millis(100));
+    let conn = crate::parsers::open_sqlite_ro_low_io(store, 100).ok()?;
     let raw: String = conn
         .query_row("SELECT value FROM meta WHERE key = '0'", [], |r| r.get(0))
         .ok()?;
