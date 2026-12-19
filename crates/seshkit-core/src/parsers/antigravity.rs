@@ -234,28 +234,39 @@ fn maybe_async_launch_token(
 fn extract_sys_task_done_ids(content: &str) -> Vec<String> {
     let mut out = Vec::new();
     let lower = content.to_ascii_lowercase();
-    let mut start = 0usize;
-    while let Some(rel) = lower[start..].find("task id") {
-        let pos = start + rel + "task id".len();
-        let rest_orig = &content[pos..];
-        let trimmed = rest_orig.trim_start();
-        if let Some(after_q) = trimmed.strip_prefix('"') {
-            if let Some(end_q) = after_q.find('"') {
-                let tok = &after_q[..end_q];
-                let after = after_q[end_q + 1..].trim_start().to_ascii_lowercase();
-                if !tok.is_empty()
-                    && (after.starts_with("was cancelled")
-                        || after.starts_with("was canceled")
-                        || after.starts_with("finished")
-                        || after.starts_with("failed")
-                        || after.starts_with("stopped")
-                        || after.starts_with("ended"))
-                {
-                    out.push(tok.to_string());
+    for needle in ["task id", "with id"] {
+        let mut start = 0usize;
+        while let Some(rel) = lower[start..].find(needle) {
+            let pos = start + rel + needle.len();
+            let rest_orig = &content[pos..];
+            let trimmed = rest_orig.trim_start();
+            if let Some(after_q) = trimmed.strip_prefix('"') {
+                if let Some(end_q) = after_q.find('"') {
+                    let tok = &after_q[..end_q];
+                    let after = after_q[end_q + 1..].trim_start().to_ascii_lowercase();
+                    if !tok.is_empty()
+                        && (after.starts_with("was cancelled")
+                            || after.starts_with("was canceled")
+                            || after.starts_with("finished")
+                            || after.starts_with("has finished")
+                            || after.starts_with("failed")
+                            || after.starts_with("has failed")
+                            || after.starts_with("stopped")
+                            || after.starts_with("has stopped")
+                            || after.starts_with("ended")
+                            || after.starts_with("has ended")
+                            || after.starts_with("completed")
+                            || after.starts_with("has completed")
+                            || after.starts_with("exited")
+                            || after.starts_with("terminated")
+                            || after.starts_with("encountered an error"))
+                    {
+                        out.push(tok.to_string());
+                    }
                 }
             }
+            start = pos;
         }
-        start = pos;
     }
     out
 }

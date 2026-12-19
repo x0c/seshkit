@@ -18,7 +18,7 @@ use crate::timeutil::format_message_time;
 
 /// Bump whenever parser/status/completion semantics change so stale cached
 /// `SessionInfo` rows in `session-list-v1.sqlite` are automatically invalidated.
-pub(crate) const PARSER_CACHE_VERSION: &str = "v3";
+pub(crate) const PARSER_CACHE_VERSION: &str = "v4";
 
 fn versioned_runtime(runtime: &str) -> String {
     format!("{PARSER_CACHE_VERSION}:{runtime}")

@@ -756,3 +756,20 @@ fn antigravity_summary_update_does_not_invalidate_unrelated_sessions_or_rewrite_
     drop(sum_db);
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[test]
+fn antigravity_subagent_error_system_message_resolves_pending_async() {
+    use seshkit_core::parsers::antigravity::AntigravityTurnTracker;
+    let mut tracker = AntigravityTurnTracker::default();
+    let rows = [
+        serde_json::json!({"step_index": 1, "type": "USER_INPUT", "status": "DONE", "content": "fix icon"}),
+        serde_json::json!({"step_index": 2, "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "invoke_subagent", "args": {}}]}),
+        serde_json::json!({"step_index": 3, "type": "GENERIC", "status": "DONE", "content": "Created the following subagent:\n{\"conversationId\":\"ca8689b5-8606-4786-ad25-42771aafc208\"}"}),
+        serde_json::json!({"step_index": 4, "type": "SYSTEM_MESSAGE", "status": "DONE", "content": "[Message] timestamp=2026-12-19T16:53:21Z sender=system priority=MESSAGE_PRIORITY_HIGH content=The subagent Icon Edge Fixer (image-generator) with id \"ca8689b5-8606-4786-ad25-42771aafc208\" encountered an error and has either stopped or failed to start execution: RESOURCE_EXHAUSTED (code 429)."}),
+        serde_json::json!({"step_index": 5, "type": "PLANNER_RESPONSE", "status": "DONE", "content": "All done."}),
+    ];
+    for (idx, v) in rows.iter().enumerate() {
+        tracker.observe(v, idx + 1);
+    }
+    assert_eq!(tracker.status_tag(None, "fix icon"), STATUS_DONE);
+}
