@@ -12,6 +12,17 @@ upserts (U4, §6.3) remain a separate, unimplemented capability; snapshot consum
 reload to observe revised native counters. Activity capability alone must not be
 used to imply that its compatibility usage projection supports Kimi.
 
+## Contents
+
+- [1. Purpose and boundary](#1-purpose-and-boundary)
+- [2. Research and current baseline](#2-research-and-current-baseline)
+- [3. Data model](#3-data-model)
+- [4. Reconciliation and summaries](#4-reconciliation-and-summaries)
+- [5. Other useful data alongside usage](#5-other-useful-data-alongside-usage)
+- [6. Proposed API, export and compatibility](#6-proposed-api-export-and-compatibility)
+- [7. Implementation stages and acceptance](#7-implementation-stages-and-acceptance)
+- [8. References](#8-references)
+
 ## 1. Purpose and boundary
 
 SeshKit supplies useful, trustworthy native session data. It does **not** run
