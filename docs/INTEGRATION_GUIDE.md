@@ -72,7 +72,7 @@ Nothing is uploaded automatically. Do not redirect output onto native history.
 
 ## 1. Feed your own search index
 
-Source: [export_for_search.py](../examples/export_for_search.py).
+Legacy Python recipe: `examples/export_for_search.py` (removed after Rust CLI migration; use `seshkit list --json` / `seshkit show --json`).
 
 ```bash
 python examples/export_for_search.py --runtime claude --limit 5
@@ -88,7 +88,7 @@ This example does not implement a search engine, embeddings, or an upload.
 
 ## 2. Inspect native usage and outcomes
 
-Source: [usage_and_outcomes.py](../examples/usage_and_outcomes.py).
+Legacy Python recipe: `examples/usage_and_outcomes.py` (removed after Rust CLI migration; use `seshkit-stats` / `seshkit` JSON output).
 
 ```bash
 python examples/usage_and_outcomes.py --runtime pi --limit 5
@@ -138,7 +138,7 @@ evaluation and the meaning of an external task remain with the consumer.
 
 ## Historical timing and generation speed
 
-Source: [performance.py](../examples/performance.py). The current source exposes
+Legacy Python recipe: `examples/performance.py` (removed after Rust CLI migration). The current source exposes
 `load_performance(session)` and the `seshkit.performance/v1` schema in addition
 to the separate usage dataset. Both projections reuse the runtime adapter registry;
 the shared core contains no runtime-specific accounting or timing policy.
@@ -182,7 +182,7 @@ usage/performance consumers reload snapshots to observe corrections.
 
 ## 3. Follow one session
 
-Source: [follow_session.py](../examples/follow_session.py).
+Legacy Python recipe: `examples/follow_session.py` (removed after Rust CLI migration; use `seshkit stream`).
 
 Copy the full native session id from `seshkit list --top 5 --compact`, then run:
 

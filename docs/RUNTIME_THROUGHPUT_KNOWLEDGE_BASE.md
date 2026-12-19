@@ -254,7 +254,7 @@ Independent coordinator checks (counts only; no session content or ids published
 | Cursor | Official output page, installed result printer, and 24+100 parsed JSON blobs across two stores; unsupported binary coverage remains explicit. |
 
 The current checkout's `UsageObservation`/`UsageRecord` in
-[`usage.py`](../src/seshkit/usage.py) have no typed timing/rate fields.
+[`usage.rs`](../crates/seshkit-stats/src/usage.rs) (formerly Python `src/seshkit/usage.py`) have no typed timing/rate fields.
 A native capability is **not** an implemented or released SeshKit feature.
 
 Recommended next implementation slice, not adopted API design: preserve the
