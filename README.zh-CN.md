@@ -167,7 +167,7 @@ Transcript v1 是兼容投影，不包含更丰富的 Python 模型中的所有�
 | **[corral](https://github.com/corral-dev/corral)** | 在终端会话管理器里并排跑 Claude Code、Codex、OpenCode、Cursor 和 Pi，再从 iPhone 或 Mac 上继续。 |
 | **[subswap](https://github.com/x0c/subswap)** | 查剩余额度，一键切换 Claude Code、Codex、Cursor、Kimi Code 和 OpenCode 的账号，不用反复登录。 |
 | **[agentsync](https://github.com/x0c/agentsync)** | 以一份本地源统一同步 `AGENTS.md`、`CLAUDE.md`、skills 和 MCP 配置到各编程助手。 |
-| **[agent-doc-skills](https://github.com/x0c/agent-doc-skills)** | 可导航的项目知识库 skills（`doc-init`、`doc-update`、`doc-compact`），让 coding agent 不再每个会话都重新认识你的仓库。 |
+| **[repomem](https://github.com/x0c/repomem)** | 可导航的项目记忆工具套件（`repomem-xray`、`repomem-sync`、`repomem-compact`），让 coding agent 不再每个会话都重新认识你的仓库。 |
 | **[seshctl](https://github.com/x0c/seshctl)** | 用 Python 启动与跟踪本地编码助手会话（库 + JSON CLI + ACP 适配器）；历史解析委托给 SeshKit。 |
 
 ## 发布校验（维护者）

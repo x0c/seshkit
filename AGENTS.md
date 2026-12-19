@@ -33,7 +33,7 @@ Standalone Rust library (`crates/seshkit-core`) and native JSON CLI (`crates/ses
 - After parser / load / transcript / status-inference changes: run real-wiring tests **and** fine-grained live checks per installed runtime — success path plus abnormal path when reproducible; assert `status_tag`, `last_agent_msg`, and `load_events` on the **exact** session file/id (`docs/CONTRACT.md` Verification + Status tags). Fixture-only or single-runtime sampling is not enough.
 - Abnormal endings that exist in native history (quota, rate limit, provider error, abort) must surface through SeshKit; never map error-bearing “complete” markers to `STATUS_DONE`, and never drop error-only assistant turns from `load_events`.
 
-## 领域地图（doc-init）
+## 领域地图
 
 <!-- 覆盖度复核基线：2026-12-04 · Rust workspace cutover -->
 
@@ -44,7 +44,7 @@ Standalone Rust library (`crates/seshkit-core`) and native JSON CLI (`crates/ses
 | Listing, CLI and export surface | crates/seshkit-cli/src/, schemas/ |
 | Distribution and versioning | Cargo.toml, rust-toolchain.toml, .github/workflows/, schemas/ |
 
-## 待补充知识库（doc-init backlog）
+## 待补充知识库
 
 - [待补充] Distribution versioning KB — Entry anchor: pyproject.toml; Content summary: Install channels, release sdist and dual-copy schema versioning, and the mandatory parser verification workflow.
 
