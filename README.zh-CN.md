@@ -6,7 +6,7 @@
 
 SeshKit 通过 JSON 命令行读取本地历史。可以试用独立的 [**Rust v0.3.20 预发布版**](https://github.com/x0c/seshkit/releases/tag/v0.3.20)，已有 Python 集成继续使用 [**Python v0.3.19**](https://github.com/x0c/seshkit/releases/tag/v0.3.19)。更换依赖前请查看 [Rust 兼容性要求](docs/RUST_CORE_MIGRATION_DESIGN.md#consumer-cutover-gates)。
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
 ## 用 SeshKit 构建工具
 
@@ -189,4 +189,4 @@ Transcript v1 是兼容投影，不包含更丰富的 Python 模型中的所有�
 
 ## 许可证
 
-MIT
+MITNC-1.0

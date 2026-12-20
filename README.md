@@ -6,7 +6,7 @@ Parse and export local **Claude Code**, **Codex CLI**, **Cursor**, **OpenCode**,
 
 SeshKit reads local history through a JSON CLI. Try the standalone [**Rust v0.3.20 preview**](https://github.com/x0c/seshkit/releases/tag/v0.3.20), or use [**Python v0.3.19**](https://github.com/x0c/seshkit/releases/tag/v0.3.19) for existing Python integrations. See the [native compatibility gates](docs/RUST_CORE_MIGRATION_DESIGN.md#consumer-cutover-gates) before replacing a dependency.
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
 ## Build with SeshKit
 
@@ -204,4 +204,4 @@ credentials or complete private transcripts; synthetic or redacted examples help
 
 ## License
 
-MIT
+MITNC-1.0
