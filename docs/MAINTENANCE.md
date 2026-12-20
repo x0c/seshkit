@@ -19,6 +19,17 @@ record a `dist/` prefix in their digest manifest; verify the original digest
 against the downloaded archive basename. The release manifest always uses
 basenames and must work in the download directory.
 
+For atomic release preflight and version bumping across `crates/seshkit-core/Cargo.toml`, `crates/seshkit-cli/Cargo.toml`, and `crates/seshkit-stats/Cargo.toml`, use the dependency-free `scripts/release.py` CLI (prints one compact JSON envelope per command):
+
+```bash
+python3 scripts/release.py check
+python3 scripts/release.py ship --version v1.2.3 [--dry-run] [--skip-push]
+```
+
+## Parser cache version pre-push guard
+
+`.githooks/pre-push` invokes `scripts/check_parser_cache_version.py` across the push range (`@{u}..HEAD` or `origin/main..HEAD`). Whenever any runtime parser source under `crates/seshkit-core/src/parsers/` (excluding `cache.rs` and test-only files) changes, `PARSER_CACHE_VERSION` in `crates/seshkit-core/src/parsers/cache.rs` must also be bumped in the same range. Set `SKIP_PARSER_CACHE_CHECK=1` only for pure comment or formatting refactors that do not alter parsed `SessionInfo`, status, or completion semantics. Completed-turn golden fixtures live in `crates/seshkit-core/tests/golden_fixtures.rs`.
+
 For single-platform local verification independent of CI:
 
 ```bash
