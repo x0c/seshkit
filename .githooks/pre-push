@@ -9,6 +9,9 @@ if git rev-parse --verify @{u} >/dev/null 2>&1; then
   fi
 fi
 
+echo "[pre-push] Checking PARSER_CACHE_VERSION parity..."
+python3 scripts/check_parser_cache_version.py
+
 echo "[pre-push] Running CI parity checks (fmt, clippy, test)..."
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings

@@ -1,0 +1,2 @@
+{"type":"user","sessionId":"golden-claude-001","cwd":"/tmp/golden-project","timestamp":"2026-12-18T11:00:00.000Z","message":{"role":"user","content":"Check golden claude fixture"}}
+{"type":"assistant","sessionId":"golden-claude-001","cwd":"/tmp/golden-project","timestamp":"2026-12-18T11:00:05.000Z","message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"All checks passed."}]}}
