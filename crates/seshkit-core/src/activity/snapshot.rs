@@ -402,7 +402,7 @@ impl CodexActivity {
             if end.is_some() {
                 return bound == id;
             }
-            !bound.zip(id).is_some_and(|(a, b)| a != b)
+            bound.zip(id).is_none_or(|(a, b)| a == b)
         });
         let turn_id = active
             .and_then(|i| self.turns[i].turn_id.clone())

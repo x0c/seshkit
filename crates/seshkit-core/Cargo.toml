@@ -3,7 +3,7 @@ name = "seshkit-core"
 version = "0.4.0"
 edition = "2021"
 rust-version = "1.88"
-license-file = "LICENSE"
+license-file = "../../LICENSE"
 description = "Pure-Rust core library for reading, parsing, and analyzing local coding-agent sessions"
 repository = "https://github.com/x0c/seshkit"
 

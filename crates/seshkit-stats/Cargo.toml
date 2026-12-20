@@ -2,7 +2,7 @@
 name = "seshkit-stats"
 version = "0.1.0"
 edition = "2021"
-license-file = "LICENSE"
+license-file = "../../LICENSE"
 description = "Multi-core windowed activity and usage projection over local coding-agent histories (SeshKit native engine)"
 repository = "https://github.com/x0c/seshkit"
 rust-version = "1.88"
