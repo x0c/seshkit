@@ -142,6 +142,7 @@ fn is_non_interactive_args(runtime: &str, args: &[String]) -> bool {
                 if matches!(
                     a,
                     "run"
+                        | "acp"
                         | "serve"
                         | "web"
                         | "mcp"
@@ -178,7 +179,7 @@ fn is_non_interactive_args(runtime: &str, args: &[String]) -> bool {
                 }
             }
             "antigravity" => {
-                if matches!(a, "--headless" | "mcp" | "auth") {
+                if matches!(a, "acp" | "--headless" | "mcp" | "auth") {
                     return true;
                 }
             }
@@ -1812,5 +1813,51 @@ mod tests {
         apply_with_snapshot(&mut sessions, &procs, &[], &HashMap::new());
         assert!(sessions[0].live && sessions[0].pid == Some(70001));
         assert!(!sessions[1].live && sessions[1].pid.is_none());
+    }
+
+    #[test]
+    fn acp_processes_are_excluded_as_non_interactive() {
+        let mut sessions = vec![
+            stub_session(
+                "antigravity",
+                "aaaaaaaa-1111-4111-8111-111111111111",
+                "/tmp/agy/brain/aaaaaaaa-1111-4111-8111-111111111111/transcript_full.jsonl",
+                "/tmp/proj",
+                2000.0,
+            ),
+            stub_session("opencode", "ses_oc_acp", "/tmp/oc.db", "/tmp/proj", 2000.0),
+        ];
+        let mut procs = HashMap::new();
+        procs.insert(
+            81001,
+            ProcInfo {
+                runtime: "antigravity",
+                start_sec: 1950,
+                args: vec!["agy".into(), "acp".into()],
+                cwd: Some("/tmp/proj".into()),
+            },
+        );
+        procs.insert(
+            81002,
+            ProcInfo {
+                runtime: "opencode",
+                start_sec: 1950,
+                args: vec!["opencode".into(), "acp".into()],
+                cwd: Some("/tmp/proj".into()),
+            },
+        );
+        let open_paths = vec![(
+            81001,
+            "/tmp/agy/presence/aaaaaaaa-1111-4111-8111-111111111111.lock".into(),
+        )];
+        apply_with_snapshot(&mut sessions, &procs, &open_paths, &HashMap::new());
+        assert!(
+            !sessions[0].live && sessions[0].pid.is_none(),
+            "agy acp must not mark session as live outside tmux"
+        );
+        assert!(
+            !sessions[1].live && sessions[1].pid.is_none(),
+            "opencode acp must not mark session as live outside tmux"
+        );
     }
 }
