@@ -1,5 +1,9 @@
 # SeshKit
 
+<!-- no-claude-badge:start -->
+[![Anthropic Claude: Prohibited](https://img.shields.io/badge/Anthropic_Claude-Prohibited-dc2626.svg)](./LICENSE)
+<!-- no-claude-badge:end -->
+
 **Languages:** English | [简体中文](README.zh-CN.md)
 
 Parse and export local **Claude Code**, **Codex CLI**, **Cursor**, **OpenCode**, **Kimi Code**, **Pi**, and **Antigravity** agent session files from disk into one JSON schema.
