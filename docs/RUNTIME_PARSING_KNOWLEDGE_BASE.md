@@ -177,6 +177,10 @@ the binding evidence as a performance shortcut. Sub-agent style chats are
 attributed to their root parent session so the list shows progress on the
 parent while the child still works. A missing short process-name match alone
 never proves termination; open-file evidence outranks the name match.
+Non-interactive ACP bridge processes (`agy acp` and `opencode acp`, checked in
+`crates/seshkit-core/src/liveness.rs::is_non_interactive_args` alongside
+`--headless`/`mcp`/`auth` and `run`/`serve`/`web`/`mcp`) are excluded from
+liveness so background ACP helpers never falsely mark finished sessions `live`.
 
 ## §2.5 Physical path cheat sheet
 
