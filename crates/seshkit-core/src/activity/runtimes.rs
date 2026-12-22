@@ -2579,7 +2579,7 @@ mod tests {
             .unwrap()
             .iter()
             .filter(|e| e["type"] == "assistant_message")
-            .last()
+            .next_back()
             .unwrap();
         assert!(last_asst.get("stop_reason").is_none());
     }
