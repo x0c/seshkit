@@ -2578,8 +2578,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|e| e["type"] == "assistant_message")
-            .next_back()
+            .rfind(|e| e["type"] == "assistant_message")
             .unwrap();
         assert!(last_asst.get("stop_reason").is_none());
     }
