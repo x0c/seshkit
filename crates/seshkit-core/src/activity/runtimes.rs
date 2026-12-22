@@ -1288,6 +1288,7 @@ pub(super) fn read_antigravity(id: &str, path: &Path) -> Result<ActivitySnapshot
     let mut hash = DefaultHasher::new();
     base_hash.hash(&mut hash);
     let mut span = SpanActivity::new(false);
+    let mut tracker = ag::AntigravityTurnTracker::new();
     let mut pending = VecDeque::<(Option<i64>, String, String)>::new();
     let mut prev_assistant_text: Option<String> = None;
 
@@ -1295,6 +1296,7 @@ pub(super) fn read_antigravity(id: &str, path: &Path) -> Result<ActivitySnapshot
         if !entry.is_object() {
             continue;
         }
+        tracker.observe(&entry, idx + 1);
         let step = entry["step_index"].as_i64();
         let kind = entry["type"].as_str().unwrap_or("");
         let status = entry["status"].as_str().unwrap_or("");
@@ -1414,15 +1416,24 @@ pub(super) fn read_antigravity(id: &str, path: &Path) -> Result<ActivitySnapshot
                         }),
                     });
                 } else if status == "DONE" && !has_calls && prev_assistant_text.is_some() {
-                    if let Some(&last_idx) = emitted.last() {
-                        span.events[last_idx].stop_reason = Some("DONE".to_owned());
+                    if !tracker.pending_async.is_empty() {
+                        span.set_native_terminal(Outcome {
+                            status: "in_progress",
+                            evidence: rec_evidence("native", record_tag, "pending_async"),
+                            stop_reason: None,
+                            error: None,
+                        });
+                    } else {
+                        if let Some(&last_idx) = emitted.last() {
+                            span.events[last_idx].stop_reason = Some("DONE".to_owned());
+                        }
+                        span.set_native_terminal(Outcome {
+                            status: "completed",
+                            evidence: rec_evidence("native", record_tag, "status"),
+                            stop_reason: Some("DONE".to_owned()),
+                            error: None,
+                        });
                     }
-                    span.set_native_terminal(Outcome {
-                        status: "completed",
-                        evidence: rec_evidence("native", record_tag, "status"),
-                        stop_reason: Some("DONE".to_owned()),
-                        error: None,
-                    });
                 } else if has_calls {
                     span.set_native_terminal(Outcome {
                         status: "in_progress",
@@ -2507,5 +2518,72 @@ mod tests {
             "/tmp/brain/abc/.user_uploaded/uploaded_media_2.png"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn antigravity_parking_step_with_pending_async_stays_in_progress() {
+        let dir = std::env::temp_dir().join(format!(
+            "seshkit-ag-async-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let transcript = dir.join("transcript.jsonl");
+        let lines = [
+            json!({
+                "step_index": 1,
+                "source": "USER",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-12-20T10:00:00Z",
+                "content": "<USER_REQUEST>\nRun the build\n</USER_REQUEST>"
+            }),
+            json!({
+                "step_index": 2,
+                "source": "ASSISTANT",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-20T10:00:01Z",
+                "content": "Starting build.",
+                "tool_calls": [{"id": "c1", "name": "run_command", "args": {"CommandLine": "cargo build", "WaitMsBeforeAsync": 500}}]
+            }),
+            json!({
+                "step_index": 3,
+                "source": "TOOL",
+                "type": "RUN_COMMAND",
+                "status": "RUNNING",
+                "created_at": "2026-12-20T10:00:02Z",
+                "content": "Tool is running as a background task with task id: conv-1/task-7\n"
+            }),
+            json!({
+                "step_index": 4,
+                "source": "ASSISTANT",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-20T10:00:03Z",
+                "content": "Build is running in the background; I will report back when it finishes."
+            }),
+        ];
+        let body = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        std::fs::write(&transcript, body).unwrap();
+
+        let snap: Value =
+            serde_json::to_value(read_activity("antigravity", "ag-async-1", &transcript).unwrap())
+                .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(snap["turns"][0]["outcome"]["status"], "in_progress");
+        let last_asst = snap["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "assistant_message")
+            .last()
+            .unwrap();
+        assert!(last_asst.get("stop_reason").is_none());
     }
 }

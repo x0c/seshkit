@@ -76,6 +76,8 @@ pub(super) struct ActivityEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) stop_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) phase: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) raw_input: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) raw_output: Option<Value>,
@@ -112,6 +114,7 @@ impl ActivityEvent {
             name: None,
             call_id: None,
             stop_reason: None,
+            phase: None,
             raw_input: None,
             raw_output: None,
             result: None,
@@ -343,6 +346,26 @@ impl Outcome {
     }
 }
 
+fn codex_message_phase(entry: &Value, end: Option<&'static str>) -> Option<&'static str> {
+    let payload = &entry["payload"];
+    let raw = match (entry["type"].as_str(), payload["type"].as_str()) {
+        (Some("response_item"), Some("message")) => payload.get("phase").and_then(Value::as_str),
+        (Some("event_msg"), Some("item_completed")) => payload
+            .get("item")
+            .and_then(|item| item.get("phase"))
+            .and_then(Value::as_str),
+        (Some("event_msg"), Some("task_complete")) if end == Some("completed") => {
+            return Some("final_answer");
+        }
+        _ => None,
+    };
+    match raw {
+        Some("commentary") => Some("commentary"),
+        Some("final_answer") => Some("final_answer"),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct CodexActivity {
     events: Vec<ActivityEvent>,
@@ -439,6 +462,7 @@ impl CodexActivity {
         });
 
         let visible = end.is_none() || (end == Some("completed") && active.is_some());
+        let phase = codex_message_phase(entry, end);
         let mut attached_error_to_text = false;
         if visible {
             for atom in events {
@@ -453,6 +477,9 @@ impl CodexActivity {
                 ev.turn_id = turn_id.clone();
                 ev.message_id = native_message_id.map(str::to_owned);
                 ev.origin = (atom.event_type == "user_message").then_some("human");
+                if ev.kind == "assistant_message" {
+                    ev.phase = phase;
+                }
                 ev.text = atom.text;
                 ev.name = atom.name;
                 ev.call_id = call_id.clone();
@@ -602,5 +629,109 @@ pub fn read_activity(runtime: &str, id: &str, path: &Path) -> Result<ActivitySna
             format!("activity snapshots are not available for {runtime}"),
             EXIT_ERROR,
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_activity;
+    use serde_json::{json, Value};
+
+    fn write_temp_jsonl(tag: &str, lines: &[Value]) -> std::path::PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "seshkit-snap-{tag}-{}-{nonce}.jsonl",
+            std::process::id()
+        ));
+        let body = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn codex_activity_propagates_native_phase_and_handles_phaseless_provider() {
+        let phased = write_temp_jsonl(
+            "codex-phased",
+            &[
+                json!({"type":"event_msg","timestamp":"2026-12-20T10:00:00Z","payload":{"type":"task_started","turn_id":"t1"}}),
+                json!({"type":"response_item","timestamp":"2026-12-20T10:00:01Z","payload":{"type":"message","role":"user","turn_id":"t1","content":[{"type":"input_text","text":"Check logs"}]}}),
+                json!({"type":"response_item","timestamp":"2026-12-20T10:00:02Z","payload":{"type":"message","id":"m1","role":"assistant","turn_id":"t1","phase":"commentary","content":[{"type":"output_text","text":"Reading logs."}]}}),
+                json!({"type":"response_item","timestamp":"2026-12-20T10:00:03Z","payload":{"type":"function_call","turn_id":"t1","call_id":"c1","name":"shell","arguments":"{\"cmd\":\"ls\"}"}}),
+                json!({"type":"response_item","timestamp":"2026-12-20T10:00:04Z","payload":{"type":"function_call_output","turn_id":"t1","call_id":"c1","output":"ok"}}),
+                json!({"type":"response_item","timestamp":"2026-12-20T10:00:05Z","payload":{"type":"message","id":"m2","role":"assistant","turn_id":"t1","phase":"final_answer","content":[{"type":"output_text","text":"All clear."}]}}),
+                json!({"type":"event_msg","timestamp":"2026-12-20T10:00:06Z","payload":{"type":"task_complete","turn_id":"t1"}}),
+            ],
+        );
+        let snap: Value =
+            serde_json::to_value(read_activity("codex", "cx-phased", &phased).unwrap()).unwrap();
+        let _ = std::fs::remove_file(&phased);
+        let assistant_phases: Vec<(Option<&str>, Option<&str>)> = snap["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "assistant_message")
+            .map(|e| (e["text"].as_str(), e["phase"].as_str()))
+            .collect();
+        assert_eq!(
+            assistant_phases,
+            vec![
+                (Some("Reading logs."), Some("commentary")),
+                (Some("All clear."), Some("final_answer")),
+            ]
+        );
+        assert_eq!(snap["turns"][0]["outcome"]["status"], "completed");
+
+        let phaseless = write_temp_jsonl(
+            "codex-phaseless",
+            &[
+                json!({"type":"event_msg","timestamp":"2026-12-20T10:01:00Z","payload":{"type":"task_started","turn_id":"t2"}}),
+                json!({"type":"response_item","timestamp":"2026-12-20T10:01:01Z","payload":{"type":"message","role":"user","turn_id":"t2","content":[{"type":"input_text","text":"Hi"}]}}),
+                json!({"type":"response_item","timestamp":"2026-12-20T10:01:02Z","payload":{"type":"message","id":"m3","role":"assistant","turn_id":"t2","content":[{"type":"output_text","text":"Checking."}]}}),
+                json!({"type":"response_item","timestamp":"2026-12-20T10:01:03Z","payload":{"type":"message","id":"m4","role":"assistant","turn_id":"t2","content":[{"type":"output_text","text":"Done."}]}}),
+                json!({"type":"event_msg","timestamp":"2026-12-20T10:01:04Z","payload":{"type":"task_complete","turn_id":"t2"}}),
+            ],
+        );
+        let snap2: Value =
+            serde_json::to_value(read_activity("codex", "cx-phaseless", &phaseless).unwrap())
+                .unwrap();
+        let _ = std::fs::remove_file(&phaseless);
+        let phases2: Vec<Option<&str>> = snap2["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "assistant_message")
+            .map(|e| e["phase"].as_str())
+            .collect();
+        assert_eq!(phases2, vec![None, None]);
+        assert_eq!(snap2["turns"][0]["outcome"]["status"], "completed");
+
+        let fallback = write_temp_jsonl(
+            "codex-fallback",
+            &[
+                json!({"type":"event_msg","timestamp":"2026-12-20T10:02:00Z","payload":{"type":"task_started","turn_id":"t3"}}),
+                json!({"type":"response_item","timestamp":"2026-12-20T10:02:01Z","payload":{"type":"message","role":"user","turn_id":"t3","content":[{"type":"input_text","text":"Summary"}]}}),
+                json!({"type":"event_msg","timestamp":"2026-12-20T10:02:05Z","payload":{"type":"task_complete","turn_id":"t3","last_agent_message":"Finished."}}),
+            ],
+        );
+        let snap3: Value =
+            serde_json::to_value(read_activity("codex", "cx-fallback", &fallback).unwrap())
+                .unwrap();
+        let _ = std::fs::remove_file(&fallback);
+        let fallback_ev = snap3["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "assistant_message")
+            .unwrap();
+        assert_eq!(fallback_ev["text"], "Finished.");
+        assert_eq!(fallback_ev["phase"], "final_answer");
     }
 }
