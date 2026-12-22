@@ -2522,10 +2522,7 @@ mod tests {
 
     #[test]
     fn antigravity_parking_step_with_pending_async_stays_in_progress() {
-        let dir = std::env::temp_dir().join(format!(
-            "seshkit-ag-async-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("seshkit-ag-async-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let transcript = dir.join("transcript.jsonl");
