@@ -275,7 +275,9 @@ fn v2_reads_assistant_text_and_tools_from_session_part_table() {
                     assert_eq!(source.part_id, Some("a1:1"));
                     "text"
                 }
-                Kind::ToolCall { id: Some("call_x"), .. } => "call",
+                Kind::ToolCall {
+                    id: Some("call_x"), ..
+                } => "call",
                 Kind::ToolResult {
                     call_id: Some("call_x"),
                     failed: Some(false),

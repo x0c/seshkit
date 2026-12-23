@@ -192,10 +192,9 @@ fn visit_v2(
                 } else if let Some(ext_parts) = session_parts.get(&id) {
                     for ext in ext_parts {
                         let parsed = match detail {
-                            Detail::Conversation => crate::projection::listing_value(
-                                &ext.data,
-                                "opencode_history_part",
-                            ),
+                            Detail::Conversation => {
+                                crate::projection::listing_value(&ext.data, "opencode_history_part")
+                            }
                             Detail::Transcript => serde_json::from_slice(&ext.data).ok(),
                         };
                         let Some(part) = parsed else {
