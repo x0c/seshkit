@@ -209,3 +209,83 @@ fn wal_update_is_visible_on_the_next_read_but_not_inside_the_snapshot() {
     drop(writer);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn v2_reads_assistant_text_and_tools_from_session_part_table() {
+    let mut db = Connection::open_in_memory().unwrap();
+    db.execute_batch(CURRENT).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_part(message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(message_id, ordinal));",
+    )
+    .unwrap();
+    let base = 1_798_011_000_000i64;
+    v2(&db, "u1", "user", base, 1, json!({"text": "ship it"}));
+    v2(
+        &db,
+        "a1",
+        "assistant",
+        base + 100,
+        2,
+        json!({"content": [], "finish": "tool-calls"}),
+    );
+    db.execute(
+        "INSERT INTO session_part VALUES ('a1','s',0,'reasoning',NULL,?1,?1,?2)",
+        params![
+            base + 110,
+            json!({"type":"reasoning","text":"plan"}).to_string()
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO session_part VALUES ('a1','s',1,'text',NULL,?1,?1,?2)",
+        params![
+            base + 120,
+            json!({"type":"text","text":"Starting build"}).to_string()
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO session_part VALUES ('a1','s',2,'tool','call_x',?1,?1,?2)",
+        params![
+            base + 130,
+            json!({"type":"tool","id":"call_x","name":"shell","state":{"input":{"command":"cargo test"},"status":"completed","content":"ok"}}).to_string()
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO session_part VALUES ('a1','s',3,'text',NULL,?1,?1,?2)",
+        params![
+            base + 140,
+            json!({"type":"text","text":"ignored","synthetic":true}).to_string()
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(messages(&mut db, false), ["ship it", "Starting build"]);
+    let mut kinds = Vec::new();
+    visit_snapshot(
+        &mut db,
+        "s",
+        Detail::Transcript,
+        |Event { kind, source, .. }| {
+            let k = match kind {
+                Kind::UserText { .. } => "user",
+                Kind::Thinking("plan") => "thinking",
+                Kind::AssistantText("Starting build") => {
+                    assert_eq!(source.part_id, Some("a1:1"));
+                    "text"
+                }
+                Kind::ToolCall { id: Some("call_x"), .. } => "call",
+                Kind::ToolResult {
+                    call_id: Some("call_x"),
+                    failed: Some(false),
+                    ..
+                } => "result",
+                _ => panic!("unexpected variant"),
+            };
+            kinds.push(k);
+        },
+    )
+    .unwrap();
+    assert_eq!(kinds, ["user", "thinking", "text", "call", "result"]);
+}

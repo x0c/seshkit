@@ -1837,6 +1837,7 @@ pub(super) fn read_opencode(id: &str, path: &Path) -> Result<ActivitySnapshot, A
     match fam {
         OcFamily::V2 => {
             1u8.hash(&mut hash);
+            let session_parts = opencode::load_session_parts(&tx, id).unwrap_or_default();
             let mut query = tx
                 .prepare("SELECT id,type,data,time_created FROM session_message WHERE session_id=?1 ORDER BY seq,time_created,id")
                 .map_err(unreadable)?;
@@ -1880,10 +1881,11 @@ pub(super) fn read_opencode(id: &str, path: &Path) -> Result<ActivitySnapshot, A
                         let mut pending_usage = oc_usage(&data, &format!("message:{row_id}"));
                         let mut emitted = Vec::new();
                         let mut has_text = false;
-                        if let Some(parts) = data["content"]
+                        let inline_parts = data["content"]
                             .as_array()
                             .or_else(|| data["parts"].as_array())
-                        {
+                            .filter(|arr| !arr.is_empty());
+                        if let Some(parts) = inline_parts {
                             for part in parts {
                                 has_text |= oc_emit_part(
                                     &mut span,
@@ -1893,6 +1895,36 @@ pub(super) fn read_opencode(id: &str, path: &Path) -> Result<ActivitySnapshot, A
                                     "",
                                     OcFamily::V2,
                                     ts,
+                                    &mut pending_usage,
+                                    &mut emitted,
+                                );
+                            }
+                        } else if let Some(ext_parts) = session_parts.get(&row_id) {
+                            for ext in ext_parts {
+                                ext.ordinal.hash(&mut hash);
+                                ext.data.hash(&mut hash);
+                                let Ok(part) = serde_json::from_slice::<Value>(&ext.data) else {
+                                    continue;
+                                };
+                                let part_ts = ext
+                                    .time_created
+                                    .map(|t| {
+                                        if t > 1_000_000_000_000 {
+                                            t as f64 / 1000.0
+                                        } else {
+                                            t as f64
+                                        }
+                                    })
+                                    .or(ts);
+                                let part_id = format!("{row_id}:{}", ext.ordinal);
+                                has_text |= oc_emit_part(
+                                    &mut span,
+                                    &part,
+                                    "assistant",
+                                    &row_id,
+                                    &part_id,
+                                    OcFamily::V2,
+                                    part_ts,
                                     &mut pending_usage,
                                     &mut emitted,
                                 );
@@ -2418,6 +2450,82 @@ mod tests {
         assert_eq!(snap2["turns"][0]["outcome"]["stop_reason"], "stop");
         assert_eq!(snap2["events"][1]["interaction"]["resolution"], "answered");
         drop(writer);
+
+        // OpenCode v2.4.1+ normalized `session_part` layout (empty `session_message.data.content`).
+        let oc_part_db = dir.join("opencode-part.db");
+        let pwriter = Connection::open(&oc_part_db).unwrap();
+        pwriter
+            .execute_batch(
+                "PRAGMA journal_mode=WAL;
+                 CREATE TABLE session_v2 (id TEXT PRIMARY KEY, title TEXT, directory TEXT, parent_id TEXT, time_updated INTEGER);
+                 CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, type TEXT, data TEXT, time_created INTEGER);
+                 CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(message_id, ordinal));",
+            )
+            .unwrap();
+        pwriter
+            .execute(
+                "INSERT INTO session_v2 VALUES ('ses_p2', 'Part Title', '/tmp', NULL, 1796000010000)",
+                [],
+            )
+            .unwrap();
+        pwriter
+            .execute(
+                "INSERT INTO session_message VALUES ('pm1', 'ses_p2', 1, 'user', ?1, 1796000001000)",
+                [json!({"text": "run release"}).to_string()],
+            )
+            .unwrap();
+        pwriter
+            .execute(
+                "INSERT INTO session_message VALUES ('pm2', 'ses_p2', 2, 'assistant', ?1, 1796000002000)",
+                [json!({"model": {"id": "deepseek-v4.1-flash"}, "tokens": {"input": 100, "output": 25}, "content": [], "finish": "tool-calls"}).to_string()],
+            )
+            .unwrap();
+        pwriter
+            .execute(
+                "INSERT INTO session_part VALUES ('pm2', 'ses_p2', 0, 'reasoning', NULL, 1796000002100, 1796000002100, ?1)",
+                [json!({"type": "reasoning", "text": "checking plan"}).to_string()],
+            )
+            .unwrap();
+        pwriter
+            .execute(
+                "INSERT INTO session_part VALUES ('pm2', 'ses_p2', 1, 'text', NULL, 1796000002200, 1796000002200, ?1)",
+                [json!({"type": "text", "text": "Starting release"}).to_string()],
+            )
+            .unwrap();
+        pwriter
+            .execute(
+                "INSERT INTO session_part VALUES ('pm2', 'ses_p2', 2, 'tool', 'call_1', 1796000002300, 1796000002300, ?1)",
+                [json!({"type": "tool", "id": "call_1", "name": "shell", "state": {"status": "completed", "input": {"command": "ls"}, "content": [{"type": "text", "text": "ok"}]}}).to_string()],
+            )
+            .unwrap();
+        let psnap1: Value =
+            serde_json::to_value(read_activity("opencode", "ses_p2", &oc_part_db).unwrap())
+                .unwrap();
+        let pevents1 = psnap1["events"].as_array().unwrap();
+        assert!(pevents1
+            .iter()
+            .any(|e| e["type"] == "thinking" && e["text"] == "checking plan"));
+        assert!(pevents1
+            .iter()
+            .any(|e| e["type"] == "assistant_message" && e["text"] == "Starting release"));
+        assert!(pevents1
+            .iter()
+            .any(|e| e["type"] == "tool_call" && e["call_id"] == "call_1"));
+        assert!(pevents1
+            .iter()
+            .any(|e| e["type"] == "tool_result" && e["call_id"] == "call_1"));
+        // Mutating a session_part row must change ActivitySnapshot.revision.
+        pwriter
+            .execute(
+                "UPDATE session_part SET data=?1 WHERE message_id='pm2' AND ordinal=1",
+                [json!({"type": "text", "text": "Starting release updated"}).to_string()],
+            )
+            .unwrap();
+        let psnap2: Value =
+            serde_json::to_value(read_activity("opencode", "ses_p2", &oc_part_db).unwrap())
+                .unwrap();
+        assert_ne!(psnap1["revision"], psnap2["revision"]);
+        drop(pwriter);
 
         let cur_dir = dir.join("cursor_chat");
         std::fs::create_dir_all(&cur_dir).unwrap();

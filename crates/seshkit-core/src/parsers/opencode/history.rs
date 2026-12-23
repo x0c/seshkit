@@ -5,7 +5,7 @@ use std::path::Path;
 use rusqlite::{types::ValueRef, Connection, Row};
 use serde_json::Value;
 
-use super::{connect_ro, error_text_from_value, extract_v2_text, table_exists};
+use super::{connect_ro, error_text_from_value, extract_v2_text, load_session_parts, table_exists};
 use crate::activity::{Event, Kind, Record};
 use crate::envelope::ApiError;
 use crate::parsers::parse_json_timestamp;
@@ -139,6 +139,7 @@ fn visit_v2(
     detail: Detail,
     mut visit: impl FnMut(Event<'_>),
 ) -> Result<(), ApiError> {
+    let session_parts = load_session_parts(conn, id).unwrap_or_default();
     let mut query = conn.prepare("SELECT id,type,data,time_created FROM session_message WHERE session_id=?1 ORDER BY seq,time_created,id").map_err(unreadable)?;
     let mut rows = query.query([id]).map_err(unreadable)?;
     while let Some(row) = rows.next().map_err(unreadable)? {
@@ -153,55 +154,106 @@ fn visit_v2(
             message_id: Some(&id),
             part_id: None,
         };
-        let mut emit = |kind: Kind<'_>| {
-            visit(Event {
-                timestamp,
-                kind,
-                source,
-            })
-        };
         match role {
             "user" => {
                 // Native v2 user data is already the human input. Leading/trailing
                 // whitespace is evidence, while v1 wire serialization trims it.
-                let source = match data["text"].as_str() {
+                let text_src = match data["text"].as_str() {
                     Some(text) => text.to_owned(),
                     None => extract_v2_text(&data),
                 };
-                if !source.trim().is_empty() {
-                    emit(Kind::UserText {
+                if !text_src.trim().is_empty() {
+                    visit(Event {
+                        timestamp,
+                        kind: Kind::UserText {
+                            source: text_src,
+                            normalized: None,
+                        },
                         source,
-                        normalized: None,
                     });
                 }
             }
             "assistant" => {
                 let mut has_text = false;
-                if let Some(parts) = data["content"]
+                let inline_parts = data["content"]
                     .as_array()
                     .or_else(|| data["parts"].as_array())
-                {
+                    .filter(|arr| !arr.is_empty());
+                if let Some(parts) = inline_parts {
                     for part in parts {
-                        has_text |= visit_part(part, role, &id, Family::V2, &mut emit);
+                        has_text |= visit_part(part, role, &id, Family::V2, |kind| {
+                            visit(Event {
+                                timestamp,
+                                kind,
+                                source,
+                            });
+                        });
+                    }
+                } else if let Some(ext_parts) = session_parts.get(&id) {
+                    for ext in ext_parts {
+                        let parsed = match detail {
+                            Detail::Conversation => crate::projection::listing_value(
+                                &ext.data,
+                                "opencode_history_part",
+                            ),
+                            Detail::Transcript => serde_json::from_slice(&ext.data).ok(),
+                        };
+                        let Some(part) = parsed else {
+                            continue;
+                        };
+                        let part_id = format!("{id}:{}", ext.ordinal);
+                        let part_ts = ext
+                            .time_created
+                            .map(|t| {
+                                if t > 1_000_000_000_000 {
+                                    t as f64 / 1000.0
+                                } else {
+                                    t as f64
+                                }
+                            })
+                            .or(timestamp);
+                        let part_source = Record {
+                            part_id: Some(&part_id),
+                            ..source
+                        };
+                        has_text |= visit_part(&part, role, &part_id, Family::V2, |kind| {
+                            visit(Event {
+                                timestamp: part_ts,
+                                kind,
+                                source: part_source,
+                            });
+                        });
                     }
                 } else if let Some(text) =
                     nonblank(&data["content"]).or_else(|| nonblank(&data["text"]))
                 {
-                    emit(Kind::AssistantText(text));
+                    visit(Event {
+                        timestamp,
+                        kind: Kind::AssistantText(text),
+                        source,
+                    });
                     has_text = true;
                 }
                 if !has_text {
                     if let Some(error) = error_text_from_value(&data) {
-                        emit(Kind::ErrorOnly {
-                            text: &error,
-                            legacy_transcript: true,
+                        visit(Event {
+                            timestamp,
+                            kind: Kind::ErrorOnly {
+                                text: &error,
+                                legacy_transcript: true,
+                            },
+                            source,
                         });
                     }
                 }
             }
             "compaction" => {
                 if let Some(text) = nonblank(&data["summary"]) {
-                    emit(Kind::Thinking(text));
+                    visit(Event {
+                        timestamp,
+                        kind: Kind::Thinking(text),
+                        source,
+                    });
                 }
             }
             _ => {}
@@ -278,6 +330,7 @@ struct SchemaFlags {
     has_session: bool,
     has_session_message: bool,
     has_session_v2: bool,
+    has_session_part: bool,
 }
 
 impl SchemaFlags {
@@ -288,6 +341,7 @@ impl SchemaFlags {
             has_session: table_exists(conn, "session"),
             has_session_message: table_exists(conn, "session_message"),
             has_session_v2: table_exists(conn, "session_v2"),
+            has_session_part: table_exists(conn, "session_part"),
         }
     }
 }
@@ -432,9 +486,29 @@ pub(crate) fn might_contain_all_ascii_ci(path: &Path, id: &str, keywords: &[Stri
                         "SELECT EXISTS(SELECT 1 FROM session_message WHERE session_id=?1 AND data LIKE ?2)",
                     )
                     .map_err(unreadable)?;
+                let mut part_stmt = if schema.has_session_part {
+                    Some(
+                        conn.prepare_cached(
+                            "SELECT EXISTS(SELECT 1 FROM session_part WHERE session_id=?1 AND data LIKE ?2)",
+                        )
+                        .map_err(unreadable)?,
+                    )
+                } else {
+                    None
+                };
                 for pat in &patterns {
-                    let hit: bool = stmt.query_row([id, pat.as_str()], |r| r.get(0)).unwrap_or(true);
-                    if !hit {
+                    let msg_hit: bool = stmt
+                        .query_row([id, pat.as_str()], |r| r.get(0))
+                        .unwrap_or(true);
+                    let part_hit: bool = if msg_hit {
+                        false
+                    } else if let Some(ps) = part_stmt.as_mut() {
+                        ps.query_row([id, pat.as_str()], |r| r.get(0))
+                            .unwrap_or(true)
+                    } else {
+                        false
+                    };
+                    if !msg_hit && !part_hit {
                         return Ok(false);
                     }
                 }

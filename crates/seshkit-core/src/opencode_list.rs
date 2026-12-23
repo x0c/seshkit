@@ -143,7 +143,7 @@ pub fn content_fingerprint(db_path: &Path) -> Result<Vec<(String, u64, String)>,
     } else {
         "length"
     };
-    let queries = [
+    let mut queries = vec![
         (
             "session",
             "SELECT \"id\", \"directory\", \"title\", \"time_created\", \"time_updated\", \
@@ -175,6 +175,23 @@ pub fn content_fingerprint(db_path: &Path) -> Result<Vec<(String, u64, String)>,
             7usize,
         ),
     ];
+    let has_session_part: bool = tx
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_part' LIMIT 1",
+            [],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+    if has_session_part {
+        queries.push((
+            "session_part",
+            format!(
+                "SELECT \"message_id\", \"session_id\", \"ordinal\", \"type\", \"time_created\", \
+                 \"time_updated\", {len_fn}(\"data\") FROM \"session_part\" ORDER BY \"message_id\", \"ordinal\""
+            ),
+            7usize,
+        ));
+    }
     let mut out = Vec::with_capacity(queries.len());
     for (table, sql, ncols) in &queries {
         let mut stmt = tx.prepare(sql).map_err(|error| error.to_string())?;
@@ -256,8 +273,20 @@ impl SessionAggregate {
         }
     }
 
+    #[cfg(test)]
     fn add(&mut self, row: Row<'_>) -> Result<(), String> {
+        self.add_with_parts(row, &[])
+    }
+
+    fn add_with_parts(
+        &mut self,
+        row: Row<'_>,
+        ext_parts: &[crate::parsers::opencode::SessionPartRow],
+    ) -> Result<(), String> {
         self.size_bytes += row.data_length;
+        for part in ext_parts {
+            self.size_bytes += part.data_len.max(0);
+        }
         let data = parse_compact(row.data)?;
         match row.row_type {
             "user" => {
@@ -273,10 +302,22 @@ impl SessionAggregate {
             }
             "assistant" => {
                 self.last_anchor = format!("{}:{}", row.id, row.seq);
-                if is_valid_assistant_loop(&data) {
+                let has_inline_content = data
+                    .get("content")
+                    .or_else(|| data.get("parts"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|items| !items.is_empty());
+                if is_valid_assistant_loop(&data) || (!has_inline_content && !ext_parts.is_empty())
+                {
                     self.loop_count += 1;
                 }
-                if let Some(content) = last_text_content(&data) {
+                if let Some(content) = last_text_content(&data).or_else(|| {
+                    if !has_inline_content && !ext_parts.is_empty() {
+                        last_text_from_session_parts(ext_parts)
+                    } else {
+                        None
+                    }
+                }) {
                     self.last_agent_message = content;
                     self.last_msg_role = Some("assistant");
                 }
@@ -392,6 +433,31 @@ fn last_text_content(data: &Value) -> Option<Value> {
     non_empty.then(|| json!({"content": texts}))
 }
 
+fn last_text_from_session_parts(
+    parts: &[crate::parsers::opencode::SessionPartRow],
+) -> Option<Value> {
+    let mut texts = Vec::new();
+    let mut non_empty = false;
+    for part in parts {
+        if part.part_type != "text" {
+            continue;
+        }
+        let Some(item) = crate::projection::listing_value(&part.data, "opencode_history_part")
+        else {
+            continue;
+        };
+        if item["synthetic"].as_bool() == Some(true) || item["synthetic"].as_i64() == Some(1) {
+            continue;
+        }
+        let Some(text) = item.get("text").and_then(Value::as_str) else {
+            continue;
+        };
+        non_empty |= !text.trim_matches(python_whitespace).is_empty();
+        texts.push(json!({"type": "text", "text": text}));
+    }
+    non_empty.then(|| json!({"content": texts}))
+}
+
 fn status_data(row_type: &str, data: &Value) -> Value {
     let mut out = Map::new();
     if row_type == "assistant" {
@@ -431,7 +497,13 @@ pub fn project_json(db_path: &Path, session_ids: &[String]) -> Result<String, St
          WHERE session_id = ?1 ORDER BY seq ASC, time_created ASC, id ASC",
         )
         .map_err(|error| error.to_string())?;
+    let has_session_part = crate::parsers::opencode::table_exists(&tx, "session_part");
     for session_id in session_ids {
+        let session_parts = if has_session_part {
+            crate::parsers::opencode::load_session_parts(&tx, session_id).unwrap_or_default()
+        } else {
+            std::collections::HashMap::new()
+        };
         let aggregate = aggregates
             .get_mut(session_id)
             .ok_or_else(|| "missing requested OpenCode aggregate".to_owned())?;
@@ -455,6 +527,7 @@ pub fn project_json(db_path: &Path, session_ids: &[String]) -> Result<String, St
                 .map_err(|error| error.to_string())?
                 .as_str()
                 .map_err(|error| error.to_string())?;
+            let ext_parts = session_parts.get(id).map(Vec::as_slice).unwrap_or(&[]);
             let record = Row {
                 id,
                 row_type,
@@ -462,7 +535,7 @@ pub fn project_json(db_path: &Path, session_ids: &[String]) -> Result<String, St
                 data,
                 data_length: row.get(4).map_err(|error| error.to_string())?,
             };
-            aggregate.add(record)?;
+            aggregate.add_with_parts(record, ext_parts)?;
         }
     }
     drop(statement);
@@ -616,6 +689,54 @@ mod tests {
         .unwrap();
         let fp3 = content_fingerprint(&db).unwrap();
         assert_ne!(fp2, fp3);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn project_json_and_fingerprint_track_session_part() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("seshkit_sp_{}_{nonce}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("opencode.db");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, parent_id TEXT, time_archived INTEGER);
+             CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, parent_id TEXT, time_archived INTEGER);
+             CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+             CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+             CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(message_id, ordinal));
+             INSERT INTO session_v2 VALUES ('s1', '/tmp', 't', 10, 20, NULL, NULL);
+             INSERT INTO session_message VALUES ('m1', 's1', 'user', 0, 10, 20, '{\"text\":\"hi\"}');
+             INSERT INTO session_message VALUES ('m2', 's1', 'assistant', 1, 15, 25, '{\"content\":[],\"finish\":\"stop\"}');
+             INSERT INTO session_part VALUES ('m2', 's1', 0, 'text', NULL, 16, 26, '{\"type\":\"text\",\"text\":\"hello from part\"}');",
+        )
+        .unwrap();
+
+        let fp1 = content_fingerprint(&db).unwrap();
+        assert_eq!(fp1.last().unwrap().0, "session_part");
+        assert_eq!(fp1.last().unwrap().1, 1);
+
+        let proj: Value =
+            serde_json::from_str(&project_json(&db, &["s1".to_string()]).unwrap()).unwrap();
+        assert_eq!(
+            proj["s1"]["last_agent_message"]["content"][0]["text"],
+            "hello from part"
+        );
+        assert_eq!(proj["s1"]["last_msg_role"], "assistant");
+        assert_eq!(proj["s1"]["loop_count"], 1);
+
+        conn.execute(
+            "UPDATE session_part SET data = '{\"type\":\"text\",\"text\":\"updated part text\"}' WHERE message_id = 'm2'",
+            [],
+        )
+        .unwrap();
+        let fp2 = content_fingerprint(&db).unwrap();
+        assert_ne!(fp1, fp2);
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
     }

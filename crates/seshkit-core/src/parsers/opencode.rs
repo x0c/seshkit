@@ -142,6 +142,63 @@ pub(crate) fn error_text_from_value(val: &Value) -> Option<String> {
     None
 }
 
+/// One row loaded from OpenCode v2.4.1+ `session_part` table.
+pub(crate) struct SessionPartRow {
+    pub ordinal: i64,
+    pub part_type: String,
+    pub time_created: Option<i64>,
+    pub data_len: i64,
+    pub data: Vec<u8>,
+}
+
+/// Loads all `session_part` rows for one OpenCode v2 session grouped by `message_id`
+/// in `(message_id ASC, ordinal ASC)` order. Returns an empty map when the table does
+/// not exist (OpenCode v2.0–v2.3.0).
+pub(crate) fn load_session_parts(
+    conn: &Connection,
+    session_id: &str,
+) -> Result<HashMap<String, Vec<SessionPartRow>>, String> {
+    if !table_exists(conn, "session_part") {
+        return Ok(HashMap::new());
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT message_id, ordinal, type, time_created, LENGTH(data), data \
+             FROM session_part WHERE session_id = ?1 \
+             ORDER BY message_id ASC, ordinal ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut rows = stmt.query([session_id]).map_err(|e| e.to_string())?;
+    let mut map: HashMap<String, Vec<SessionPartRow>> = HashMap::new();
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let msg_id: String = match row.get_ref(0).map_err(|e| e.to_string())?.as_str() {
+            Ok(s) if !s.is_empty() => s.to_owned(),
+            _ => continue,
+        };
+        let ordinal: i64 = row.get(1).unwrap_or(0);
+        let part_type: String = row
+            .get_ref(2)
+            .ok()
+            .and_then(|v| v.as_str().ok())
+            .unwrap_or("")
+            .to_owned();
+        let time_created: Option<i64> = row.get(3).ok().flatten();
+        let data_len: i64 = row.get(4).unwrap_or(0);
+        let data: Vec<u8> = match row.get_ref(5).map_err(|e| e.to_string())? {
+            rusqlite::types::ValueRef::Text(b) | rusqlite::types::ValueRef::Blob(b) => b.to_vec(),
+            _ => continue,
+        };
+        map.entry(msg_id).or_default().push(SessionPartRow {
+            ordinal,
+            part_type,
+            time_created,
+            data_len,
+            data,
+        });
+    }
+    Ok(map)
+}
+
 pub(crate) fn extract_v2_text(data: &Value) -> String {
     if let Some(s) = data.get("text").and_then(Value::as_str) {
         let trimmed = s.trim();
@@ -286,6 +343,16 @@ fn scan_v2_db(
              FROM session_message WHERE session_id = ?1",
         )
         .ok();
+    let has_session_part = table_exists(conn, "session_part");
+    let mut part_agg_stmt = if has_session_part {
+        conn.prepare(
+            "SELECT COUNT(*), COALESCE(MAX(time_updated), 0) \
+             FROM session_part WHERE session_id = ?1",
+        )
+        .ok()
+    } else {
+        None
+    };
 
     let now_sec = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -327,6 +394,22 @@ fn scan_v2_db(
         } else {
             (0, 0, 0)
         };
+        let (part_cnt, part_max_upd) = if cacheable && has_session_part {
+            part_agg_stmt
+                .as_mut()
+                .and_then(|s| {
+                    s.query_row([&meta.id], |r| {
+                        Ok((
+                            r.get::<_, i64>(0).unwrap_or(0),
+                            r.get::<_, i64>(1).unwrap_or(0),
+                        ))
+                    })
+                    .ok()
+                })
+                .unwrap_or((0, 0))
+        } else {
+            (0, 0)
+        };
         let stamp_b = if cacheable {
             fnv1a_bytes(&[
                 meta.title.as_deref().unwrap_or("").as_bytes(),
@@ -334,6 +417,8 @@ fn scan_v2_db(
                 &msg_cnt.to_le_bytes(),
                 &msg_max_upd.to_le_bytes(),
                 &msg_max_seq.to_le_bytes(),
+                &part_cnt.to_le_bytes(),
+                &part_max_upd.to_le_bytes(),
             ])
         } else {
             0
@@ -365,6 +450,11 @@ fn scan_v2_db(
         let mut size_bytes: u64 = 0;
         let mut loop_count: u64 = 0;
 
+        let session_parts = if has_session_part {
+            load_session_parts(conn, &meta.id).unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
         let mut idle_failed = false;
         let mut mrows = msg_stmt.query([&meta.id]).map_err(|e| e.to_string())?;
         let mut idx = 0usize;
@@ -390,6 +480,22 @@ fn scan_v2_db(
             };
             let tc = row.get::<_, Option<i64>>(3).map_err(|e| e.to_string())?;
             size_bytes += raw_data.len() as u64;
+            let msg_parts = session_parts.get(&row_id).map(Vec::as_slice).unwrap_or(&[]);
+            for p in msg_parts {
+                if p.data_len > 0 {
+                    size_bytes += p.data_len as u64;
+                }
+                if let Some(ptc) = p.time_created {
+                    let ts = if ptc > 1_000_000_000_000 {
+                        ptc as f64 / 1000.0
+                    } else {
+                        ptc as f64
+                    };
+                    if ts > 0.0 {
+                        event_time = Some(event_time.map_or(ts, |c| c.max(ts)));
+                    }
+                }
+            }
             if let Some(t) = tc {
                 let ts = if t > 1_000_000_000_000 {
                     t as f64 / 1000.0
@@ -427,8 +533,40 @@ fn scan_v2_db(
                 }
             } else if role == "assistant" || row_type == "assistant" {
                 idle_failed = false;
-                loop_count += u64::from(crate::opencode_list::is_valid_assistant_loop(&data));
-                let text = extract_v2_text(&data);
+                let has_inline_content = data
+                    .get("content")
+                    .or_else(|| data.get("parts"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|items| !items.is_empty());
+                let valid_loop = crate::opencode_list::is_valid_assistant_loop(&data)
+                    || (!has_inline_content && !msg_parts.is_empty());
+                loop_count += u64::from(valid_loop);
+                let mut text = extract_v2_text(&data);
+                if text.is_empty() && !has_inline_content && !msg_parts.is_empty() {
+                    let mut texts = Vec::new();
+                    for p in msg_parts {
+                        if p.part_type != "text" {
+                            continue;
+                        }
+                        let Some(pv) =
+                            crate::projection::listing_value(&p.data, "opencode_history_part")
+                        else {
+                            continue;
+                        };
+                        if pv["synthetic"].as_bool() == Some(true)
+                            || pv["synthetic"].as_i64() == Some(1)
+                        {
+                            continue;
+                        }
+                        if let Some(t) = pv.get("text").and_then(Value::as_str) {
+                            let trimmed = t.trim();
+                            if !trimmed.is_empty() {
+                                texts.push(trimmed.to_string());
+                            }
+                        }
+                    }
+                    text = texts.join("\n\n");
+                }
                 let err_txt = error_text_from_value(&data);
                 let finish = data
                     .get("finish")
@@ -982,5 +1120,77 @@ impl RuntimeParser for OpenCodeParser {
             },
         )?;
         Ok(messages)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn scan_v2_db_reads_session_part_text_loops_and_size() {
+        let dir = std::env::temp_dir().join(format!(
+            "seshkit-opencode-scan-part-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("opencode.db");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, title TEXT, directory TEXT, time_updated INTEGER, parent_id TEXT, time_archived INTEGER);
+             CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, type TEXT, data TEXT, time_created INTEGER, time_updated INTEGER);
+             CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(message_id, ordinal));",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_v2 VALUES ('ses_p1', 'Part Title', '/tmp', 1798011586506, NULL, NULL)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_message VALUES ('m_u', 'ses_p1', 1, 'user', ?1, 1798011029514, 1798011029514)",
+            [json!({"text": "release please"}).to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_message VALUES ('m_a', 'ses_p1', 2, 'assistant', ?1, 1798011029540, 1798011037975)",
+            [json!({"content": [], "finish": "stop"}).to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_part VALUES ('m_a', 'ses_p1', 0, 'reasoning', NULL, 1798011030000, 1798011030000, ?1)",
+            [json!({"type": "reasoning", "text": "thinking"}).to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_part VALUES ('m_a', 'ses_p1', 1, 'text', NULL, 1798011031000, 1798011031000, ?1)",
+            [json!({"type": "text", "text": "Release started"}).to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_part VALUES ('m_a', 'ses_p1', 2, 'text', NULL, 1798011032000, 1798011032000, ?1)",
+            [json!({"type": "text", "text": "hidden", "synthetic": true}).to_string()],
+        )
+        .unwrap();
+
+        let opts = ScanOptions {
+            home: dir.clone(),
+            limit: 10,
+            include_missing_cwd: true,
+        };
+        let sessions = scan_v2_db(&db, &conn, &opts, None).unwrap();
+        assert_eq!(sessions.len(), 1);
+        let s = &sessions[0];
+        assert_eq!(s.last_agent_msg, "Release started");
+        assert_eq!(s.last_msg_role.as_deref(), Some("assistant"));
+        assert_eq!(s.loop_count, Some(1));
+        assert!(s.size_bytes > 100);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
