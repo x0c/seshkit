@@ -36,7 +36,10 @@ fn opencode_v2_wal_and_cursor_sqlite_activity_snapshots() {
     writer
         .execute(
             "INSERT INTO session_message VALUES ('m1', 'ses_oc1', 1, 'user', ?1, 1796000001000)",
-            [json!({"text": "Fix bug [session-control run=run_abc123 message=initial]"}).to_string()],
+            [
+                json!({"text": "Fix bug [session-control run=run_abc123 message=initial]"})
+                    .to_string(),
+            ],
         )
         .unwrap();
     writer
@@ -137,8 +140,7 @@ fn opencode_v2_wal_and_cursor_sqlite_activity_snapshots() {
         )
         .unwrap();
     let psnap1: Value =
-        serde_json::to_value(read_activity("opencode", "ses_p2", &oc_part_db).unwrap())
-            .unwrap();
+        serde_json::to_value(read_activity("opencode", "ses_p2", &oc_part_db).unwrap()).unwrap();
     let pevents1 = psnap1["events"].as_array().unwrap();
     assert!(pevents1
         .iter()
@@ -160,8 +162,7 @@ fn opencode_v2_wal_and_cursor_sqlite_activity_snapshots() {
         )
         .unwrap();
     let psnap2: Value =
-        serde_json::to_value(read_activity("opencode", "ses_p2", &oc_part_db).unwrap())
-            .unwrap();
+        serde_json::to_value(read_activity("opencode", "ses_p2", &oc_part_db).unwrap()).unwrap();
     assert_ne!(psnap1["revision"], psnap2["revision"]);
     drop(pwriter);
 

@@ -1,5 +1,5 @@
-use crate::parsers::opencode;
 use super::*;
+use crate::parsers::opencode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OcFamily {
@@ -296,7 +296,10 @@ fn oc_apply_assistant_tail(
     }
 }
 
-pub(in crate::activity) fn read_opencode(id: &str, path: &Path) -> Result<ActivitySnapshot, ApiError> {
+pub(in crate::activity) fn read_opencode(
+    id: &str,
+    path: &Path,
+) -> Result<ActivitySnapshot, ApiError> {
     let mut conn = opencode::connect_ro(path).map_err(unreadable)?;
     let tx = conn.transaction().map_err(unreadable)?;
     let fam = oc_family(&tx, id)?;
@@ -570,4 +573,3 @@ pub(in crate::activity) fn read_opencode(id: &str, path: &Path) -> Result<Activi
 // ---------------------------------------------------------------------------
 // Cursor (SQLite `store.db` WAL-visible transaction + `prompt_history.json` fallback)
 // ---------------------------------------------------------------------------
-

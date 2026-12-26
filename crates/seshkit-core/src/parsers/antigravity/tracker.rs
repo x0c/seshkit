@@ -841,4 +841,3 @@ impl AntigravityTurnTracker {
         STATUS_NONE
     }
 }
-

@@ -72,7 +72,6 @@ const ASYNC_SUBAGENT_PHRASES: &[&str] = &[
     "created the following subagent",
 ];
 
-
 mod discovery;
 mod normalize;
 mod summary;
@@ -80,10 +79,12 @@ mod tracker;
 
 pub use discovery::{conv_id_and_root, cwd_from_workspace_uris, discover};
 pub(crate) use normalize::{
-    extract_error_text, extract_planner_text, is_human_user_row,
-    unwrap_user_request, unwrap_user_request_with_media,
+    extract_error_text, extract_planner_text, is_human_user_row, unwrap_user_request,
+    unwrap_user_request_with_media,
 };
-pub use summary::{decode_raw_summary_activity, read_summary_meta, SummaryActivityDetail, SummaryMeta};
+pub use summary::{
+    decode_raw_summary_activity, read_summary_meta, SummaryActivityDetail, SummaryMeta,
+};
 pub use tracker::{merge_turn_errors, AntigravityTurnTracker};
 
 use summary::{
@@ -92,7 +93,6 @@ use summary::{
 };
 
 pub struct AntigravityParser;
-
 
 fn antigravity_cache_stamp(
     path: &Path,
@@ -482,4 +482,3 @@ impl RuntimeParser for AntigravityParser {
         Ok(messages)
     }
 }
-

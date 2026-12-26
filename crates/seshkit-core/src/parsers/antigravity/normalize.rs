@@ -126,7 +126,6 @@ pub(crate) fn extract_error_text(entry: &Value) -> Option<String> {
     None
 }
 
-
 #[cfg(test)]
 mod uploaded_media_tests {
     use super::*;

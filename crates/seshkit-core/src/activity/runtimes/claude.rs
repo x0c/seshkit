@@ -1,5 +1,5 @@
-use crate::parsers::claude;
 use super::*;
+use crate::parsers::claude;
 
 fn is_claude_interrupt(text: &str) -> bool {
     let t = text.trim();
@@ -56,7 +56,10 @@ fn claude_usage(msg: &Value, line: usize) -> Option<Usage> {
     )
 }
 
-pub(in crate::activity) fn read_claude(id: &str, path: &Path) -> Result<ActivitySnapshot, ApiError> {
+pub(in crate::activity) fn read_claude(
+    id: &str,
+    path: &Path,
+) -> Result<ActivitySnapshot, ApiError> {
     let (bytes, hash) = read_committed_jsonl(path, id)?;
     let mut span = SpanActivity::new(false);
 
@@ -448,4 +451,3 @@ pub(in crate::activity) fn read_claude(id: &str, path: &Path) -> Result<Activity
 // ---------------------------------------------------------------------------
 // Pi
 // ---------------------------------------------------------------------------
-

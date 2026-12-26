@@ -1,5 +1,5 @@
-use crate::parsers::pi;
 use super::*;
+use crate::parsers::pi;
 
 fn pi_extract_user_text(content: Option<&Value>) -> String {
     let Some(val) = content else {
@@ -381,4 +381,3 @@ pub(in crate::activity) fn read_pi(id: &str, path: &Path) -> Result<ActivitySnap
 // ---------------------------------------------------------------------------
 // Antigravity
 // ---------------------------------------------------------------------------
-

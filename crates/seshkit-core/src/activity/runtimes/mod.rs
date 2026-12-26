@@ -434,7 +434,6 @@ impl SpanActivity {
 // Claude
 // ---------------------------------------------------------------------------
 
-
 mod antigravity;
 mod claude;
 mod cursor;

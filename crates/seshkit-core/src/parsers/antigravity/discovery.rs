@@ -126,7 +126,6 @@ pub fn cwd_from_workspace_uris(raw: &str) -> Option<String> {
     decode_file_uri(stripped)
 }
 
-
 pub fn conv_id_and_root(path: &Path) -> Option<(String, Option<PathBuf>)> {
     if let Some(logs_dir) = path
         .parent()
@@ -153,4 +152,3 @@ pub fn conv_id_and_root(path: &Path) -> Option<(String, Option<PathBuf>)> {
     let cid = path.file_stem()?.to_str()?.to_string();
     Some((cid, None))
 }
-

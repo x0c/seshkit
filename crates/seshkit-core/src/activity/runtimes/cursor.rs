@@ -1,5 +1,5 @@
-use crate::parsers::cursor;
 use super::*;
+use crate::parsers::cursor;
 
 fn cursor_user_text(data: &Value) -> Option<String> {
     if data["role"].as_str() != Some("user") {
@@ -216,7 +216,10 @@ fn cursor_store_snapshot(
     Ok(())
 }
 
-pub(in crate::activity) fn read_cursor(id: &str, path: &Path) -> Result<ActivitySnapshot, ApiError> {
+pub(in crate::activity) fn read_cursor(
+    id: &str,
+    path: &Path,
+) -> Result<ActivitySnapshot, ApiError> {
     let (dir, store) = cursor::history_paths(path);
     let mut hash = DefaultHasher::new();
     path.hash(&mut hash);
@@ -259,4 +262,3 @@ pub(in crate::activity) fn read_cursor(id: &str, path: &Path) -> Result<Activity
     let (events, turns) = span.finish();
     Ok(finish_snapshot("cursor", id, hash.finish(), events, turns))
 }
-

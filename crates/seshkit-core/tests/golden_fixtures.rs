@@ -259,7 +259,9 @@ fn golden_opencode_sqlite_fixture_parses_done_session() {
     assert_eq!(sessions[0].status_tag, STATUS_DONE);
     assert_eq!(sessions[0].last_agent_msg, "OpenCode golden ok.");
     assert_eq!(sessions[0].cwd, "/tmp/golden-project");
-    let conv = OpenCodeParser.load_conversation(&sessions[0], false).unwrap();
+    let conv = OpenCodeParser
+        .load_conversation(&sessions[0], false)
+        .unwrap();
     assert_eq!(conv.len(), 2);
 
     let _ = std::fs::remove_dir_all(&home);

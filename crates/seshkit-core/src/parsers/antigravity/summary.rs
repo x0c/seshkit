@@ -139,7 +139,6 @@ impl SummaryMeta {
     }
 }
 
-
 #[derive(Default, Debug, Clone)]
 pub(super) struct SummaryEntry {
     pub(super) meta: SummaryMeta,
@@ -416,13 +415,11 @@ pub fn read_summary_meta(root: &Path, cid: &str) -> SummaryMeta {
         .unwrap_or_default()
 }
 
-
 pub(super) fn read_summary_title(root: &Path, cid: &str) -> Option<String> {
     load_summary_table(root)
         .get(cid)
         .and_then(|entry| entry.title.clone())
 }
-
 
 pub(super) fn is_side_question_db(root: &Path, cid: &str) -> bool {
     let db = root.join("conversations").join(format!("{cid}.db"));
@@ -467,4 +464,3 @@ pub(super) fn summary_entry_fingerprint(entry: Option<&SummaryEntry>) -> [u8; 8]
     ]);
     (h as u64).to_le_bytes()
 }
-

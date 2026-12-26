@@ -1,6 +1,6 @@
-use std::collections::VecDeque;
-use crate::parsers::{antigravity as ag, antigravity_errors};
 use super::*;
+use crate::parsers::{antigravity as ag, antigravity_errors};
+use std::collections::VecDeque;
 
 fn ag_usage(entry: &Value, record: &str) -> Option<Usage> {
     let u = entry.get("usage").unwrap_or(entry);
@@ -20,7 +20,10 @@ fn ag_usage(entry: &Value, record: &str) -> Option<Usage> {
     )
 }
 
-pub(in crate::activity) fn read_antigravity(id: &str, path: &Path) -> Result<ActivitySnapshot, ApiError> {
+pub(in crate::activity) fn read_antigravity(
+    id: &str,
+    path: &Path,
+) -> Result<ActivitySnapshot, ApiError> {
     let (bytes, base_hash) = read_committed_jsonl(path, id)?;
     let mut hash = DefaultHasher::new();
     base_hash.hash(&mut hash);
@@ -265,4 +268,3 @@ pub(in crate::activity) fn read_antigravity(id: &str, path: &Path) -> Result<Act
 // ---------------------------------------------------------------------------
 // OpenCode (SQLite V1 & V2, WAL-visible read transaction)
 // ---------------------------------------------------------------------------
-
