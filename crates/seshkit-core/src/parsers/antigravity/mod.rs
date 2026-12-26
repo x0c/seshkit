@@ -212,6 +212,7 @@ fn parse_transcript_raw(
         return None;
     }
 
+    tracker.reconcile_pending_async_with_db(path);
     let status_tag = tracker.status_tag(summary_opt.as_ref(), &last_user);
     if status_tag == STATUS_ABORTED && !tracker.tail_error.is_empty() && last_agent.is_empty() {
         last_agent = tracker.tail_error.clone();

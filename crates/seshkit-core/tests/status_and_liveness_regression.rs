@@ -928,3 +928,88 @@ fn antigravity_leaked_not_fully_idle_without_concrete_activity_settles_done() {
     drop(sum_db);
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[test]
+fn antigravity_reconciles_canceled_bg_task_from_companion_db_without_clearing_subagents() {
+    let home = temp_home("ag-reconcile-bg-db");
+    let root = home.join(".gemini/antigravity-cli");
+    let cid = "379c013c-cc0c-4058-a430-184cd000efe1";
+    let logs = root.join("brain").join(cid).join(".system_generated/logs");
+    let convs = root.join("conversations");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::create_dir_all(&convs).unwrap();
+
+    // Background task launched at step 251 (RUNNING), followed by parking PLANNER_RESPONSE (DONE)
+    // with NO subsequent SYSTEM_MESSAGE (exact live 379c013c failure mode).
+    let tp = logs.join("transcript_full.jsonl");
+    std::fs::write(
+        &tp,
+        format!(
+            concat!(
+                "{{\"step_index\":249,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"created_at\":\"2026-12-26T05:53:05Z\",\"content\":\"<USER_REQUEST>\\nbuild ios\\n</USER_REQUEST>\"}}\n",
+                "{{\"step_index\":250,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"2026-12-26T05:53:10Z\",\"tool_calls\":[{{\"name\":\"run_command\",\"args\":{{\"CommandLine\":\"xcodebuild\"}}}}]}}\n",
+                "{{\"step_index\":251,\"source\":\"MODEL\",\"type\":\"GENERIC\",\"status\":\"RUNNING\",\"created_at\":\"2026-12-26T05:53:17Z\",\"content\":\"Created At: 2026-12-26T13:53:17+08:00\\nTool is running as a background task with task id: {cid}/task-251\"}}\n",
+                "{{\"step_index\":252,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"2026-12-26T05:53:28Z\",\"content\":\"Building IPA now.\"}}\n"
+            ),
+            cid = cid
+        ),
+    )
+    .unwrap();
+
+    // 1) Companion DB still has step 251 as RUNNING (status = 2): MUST stay STATUS_PENDING.
+    let cdb_path = convs.join(format!("{cid}.db"));
+    let cdb = Connection::open(&cdb_path).unwrap();
+    cdb.execute_batch(
+        "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB);
+         INSERT INTO steps VALUES (251, 132, 2, X''), (252, 15, 3, X'');",
+    )
+    .unwrap();
+
+    let parser = AntigravityParser;
+    let s_running = parser.scan_sessions(&scan_opts(&home)).unwrap();
+    assert_eq!(s_running[0].status_tag, STATUS_PENDING);
+
+    // 2) Companion DB flips step 251 to CANCELED (status = 6) with NO new JSONL line:
+    //    cache stamp MUST invalidate via companion DB change and settle to STATUS_DONE.
+    cdb.execute("UPDATE steps SET status = 6 WHERE idx = 251", [])
+        .unwrap();
+    let s_canceled = parser.scan_sessions(&scan_opts(&home)).unwrap();
+    assert_eq!(s_canceled[0].status_tag, STATUS_DONE);
+    assert!(s_canceled[0].completion_id.starts_with(STATUS_DONE));
+
+    // 3) Synchronous invoke_subagent launch has parent step status = DONE (3) immediately in DB,
+    //    yet MUST remain STATUS_PENDING until subagent SYSTEM_MESSAGE arrives.
+    let cid_sub = "sub-parent-0000-0000-0000-000000000001";
+    let logs_sub = root
+        .join("brain")
+        .join(cid_sub)
+        .join(".system_generated/logs");
+    std::fs::create_dir_all(&logs_sub).unwrap();
+    std::fs::write(
+        logs_sub.join("transcript_full.jsonl"),
+        concat!(
+            "{\"step_index\":1,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"created_at\":\"2026-12-26T05:53:05Z\",\"content\":\"<USER_REQUEST>\\ndelegate\\n</USER_REQUEST>\"}\n",
+            "{\"step_index\":2,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"2026-12-26T05:53:06Z\",\"tool_calls\":[{\"name\":\"invoke_subagent\",\"args\":{}}]}\n",
+            "{\"step_index\":3,\"source\":\"MODEL\",\"type\":\"GENERIC\",\"status\":\"DONE\",\"created_at\":\"2026-12-26T05:53:07Z\",\"content\":\"Created the following subagent:\\n{\\\"conversationId\\\":\\\"child-123\\\"}\"}\n",
+            "{\"step_index\":4,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"2026-12-26T05:53:08Z\",\"content\":\"Waiting on subagent.\"}\n"
+        ),
+    )
+    .unwrap();
+    let sub_db = Connection::open(convs.join(format!("{cid_sub}.db"))).unwrap();
+    sub_db
+        .execute_batch(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB);
+             INSERT INTO steps VALUES (3, 132, 3, X''), (4, 15, 3, X'');",
+        )
+        .unwrap();
+    let s_all = parser.scan_sessions(&scan_opts(&home)).unwrap();
+    let sub_row = s_all.iter().find(|s| s.id == cid_sub).unwrap();
+    assert_eq!(
+        sub_row.status_tag, STATUS_PENDING,
+        "invoke_subagent parent step DONE in DB must not clear running child subagent"
+    );
+
+    drop(sub_db);
+    drop(cdb);
+    let _ = std::fs::remove_dir_all(home);
+}

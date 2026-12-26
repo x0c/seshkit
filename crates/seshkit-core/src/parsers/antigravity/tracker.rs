@@ -314,6 +314,7 @@ pub struct AntigravityTurnTracker {
     call_meta: HashMap<String, (String, serde_json::Map<String, Value>, bool)>,
     pub pending_async: HashMap<String, String>,
     pending_async_created_at: HashMap<String, f64>,
+    pending_async_step: HashMap<String, i64>,
     timer_watches: HashMap<String, String>,
     completed_async: HashSet<String>,
     pub tail_type: String,
@@ -410,6 +411,46 @@ impl AntigravityTurnTracker {
         })
     }
 
+    /// Reconciles remaining `RUNNING` background-task / timer entries in `pending_async`
+    /// against Antigravity's companion SQLite database (`conversations/<cid>.db`).
+    ///
+    /// When a backgrounded `run_command` or `schedule` step is canceled or finishes in
+    /// `conversations/<cid>.db` (`steps.status` in `DONE=3 | INVALID=4 | CLEARED=5 |
+    /// CANCELED=6 | ERROR=7 | INTERRUPTED=12`) without `agy` appending a closing
+    /// `<SYSTEM_MESSAGE>` to `transcript_full.jsonl`, this resolves the orphaned token
+    /// (and any timer watching it). Synchronous `invoke_subagent` / `run_workflow` launches
+    /// are excluded because their parent tool-result step is already `DONE` upon spawn.
+    pub fn reconcile_pending_async_with_db(&mut self, transcript_path: &Path) {
+        if self.pending_async.is_empty() || self.pending_async_step.is_empty() {
+            return;
+        }
+        let Some(db) = crate::parsers::antigravity_errors::companion_path(transcript_path) else {
+            return;
+        };
+        let Ok(conn) = crate::parsers::open_sqlite_ro_low_io(&db, 150) else {
+            return;
+        };
+        let candidates: Vec<(String, i64)> = self
+            .pending_async_step
+            .iter()
+            .map(|(tok, &step)| (tok.clone(), step))
+            .collect();
+        for (tok, step_idx) in candidates {
+            let Ok(step_status) = conn.query_row(
+                "SELECT status FROM steps WHERE idx = ?1 LIMIT 1",
+                [step_idx],
+                |r| r.get::<_, i64>(0),
+            ) else {
+                continue;
+            };
+            // CortexStepStatus terminal values:
+            // DONE=3, INVALID=4, CLEARED=5, CANCELED=6, ERROR=7, INTERRUPTED=12.
+            if matches!(step_status, 3 | 4 | 5 | 6 | 7 | 12) {
+                self.resolve_async_token(&tok);
+            }
+        }
+    }
+
     fn reset_turn(&mut self, clear_async: bool) {
         self.issued_calls.clear();
         self.answered_calls.clear();
@@ -419,6 +460,7 @@ impl AntigravityTurnTracker {
         if clear_async {
             self.pending_async.clear();
             self.pending_async_created_at.clear();
+            self.pending_async_step.clear();
             self.timer_watches.clear();
             self.completed_async.clear();
         }
@@ -431,6 +473,7 @@ impl AntigravityTurnTracker {
         }
         self.pending_async.remove(tok);
         self.pending_async_created_at.remove(tok);
+        self.pending_async_step.remove(tok);
         self.timer_watches.remove(tok);
         self.completed_async.insert(tok.to_string());
         let expired: Vec<String> = self
@@ -442,6 +485,7 @@ impl AntigravityTurnTracker {
         for tid in expired {
             self.pending_async.remove(&tid);
             self.pending_async_created_at.remove(&tid);
+            self.pending_async_step.remove(&tid);
             self.timer_watches.remove(&tid);
             self.completed_async.insert(tid);
         }
@@ -733,6 +777,15 @@ impl AntigravityTurnTracker {
                         }
                         self.pending_async
                             .insert(async_token.clone(), async_kind.to_string());
+                        if status_upper == "RUNNING" {
+                            if let Some(sv) = step_val.or_else(|| {
+                                async_token
+                                    .rsplit_once("/task-")
+                                    .and_then(|(_, n)| n.parse::<i64>().ok())
+                            }) {
+                                self.pending_async_step.insert(async_token.clone(), sv);
+                            }
+                        }
                         if !watch.is_empty() && !watch.eq_ignore_ascii_case("never") {
                             self.timer_watches.insert(async_token, watch.to_string());
                         }

@@ -31,6 +31,7 @@ pub(in crate::activity) fn read_antigravity(
     let mut tracker = ag::AntigravityTurnTracker::new();
     let mut pending = VecDeque::<(Option<i64>, String, String)>::new();
     let mut prev_assistant_text: Option<String> = None;
+    let mut parked_async_done: Option<(String, Option<usize>)> = None;
 
     for (idx, entry) in antigravity_errors::rows(path, &bytes).enumerate() {
         if !entry.is_object() {
@@ -54,6 +55,7 @@ pub(in crate::activity) fn read_antigravity(
             "USER_INPUT" if ag::is_human_user_row(&entry) => {
                 pending.clear();
                 prev_assistant_text = None;
+                parked_async_done = None;
                 if let Some(raw) = entry["content"].as_str() {
                     let text = ag::unwrap_user_request_with_media(raw);
                     if !text.is_empty() {
@@ -146,6 +148,7 @@ pub(in crate::activity) fn read_antigravity(
                 }
 
                 if matches!(status, "CANCELED" | "CANCELLED") {
+                    parked_async_done = None;
                     span.set_native_terminal(Outcome {
                         status: "interrupted",
                         evidence: rec_evidence("native", record_tag, "status"),
@@ -157,6 +160,7 @@ pub(in crate::activity) fn read_antigravity(
                     });
                 } else if status == "DONE" && !has_calls && prev_assistant_text.is_some() {
                     if !tracker.pending_async.is_empty() {
+                        parked_async_done = Some((record_tag.clone(), emitted.last().copied()));
                         span.set_native_terminal(Outcome {
                             status: "in_progress",
                             evidence: rec_evidence("native", record_tag, "pending_async"),
@@ -164,6 +168,7 @@ pub(in crate::activity) fn read_antigravity(
                             error: None,
                         });
                     } else {
+                        parked_async_done = None;
                         if let Some(&last_idx) = emitted.last() {
                             span.events[last_idx].stop_reason = Some("DONE".to_owned());
                         }
@@ -175,6 +180,7 @@ pub(in crate::activity) fn read_antigravity(
                         });
                     }
                 } else if has_calls {
+                    parked_async_done = None;
                     span.set_native_terminal(Outcome {
                         status: "in_progress",
                         evidence: rec_evidence("native", record_tag, "tool_calls"),
@@ -252,6 +258,22 @@ pub(in crate::activity) fn read_antigravity(
                 }
             }
             _ => {}
+        }
+    }
+
+    tracker.reconcile_pending_async_with_db(path);
+    if tracker.pending_async.is_empty() {
+        if let Some((record_tag, last_idx)) = parked_async_done {
+            "reconciled_done".hash(&mut hash);
+            if let Some(idx) = last_idx {
+                span.events[idx].stop_reason = Some("DONE".to_owned());
+            }
+            span.set_native_terminal(Outcome {
+                status: "completed",
+                evidence: rec_evidence("native", record_tag, "status"),
+                stop_reason: Some("DONE".to_owned()),
+                error: None,
+            });
         }
     }
 
