@@ -1,0 +1,3 @@
+{"type":"session","id":"golden-pi-err","cwd":"/tmp/golden-project","timestamp":1766052100000}
+{"type":"message","id":"m1","parentId":null,"timestamp":1766052101000,"message":{"role":"user","content":"Run rate-limited call"}}
+{"type":"message","id":"m2","parentId":"m1","timestamp":1766052103000,"message":{"role":"assistant","stopReason":"error","errorMessage":"429 Too Many Requests","content":[]}}

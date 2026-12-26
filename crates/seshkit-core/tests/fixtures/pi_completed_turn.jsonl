@@ -1,0 +1,3 @@
+{"type":"session","id":"golden-pi-001","cwd":"/tmp/golden-project","timestamp":1766052000000}
+{"type":"message","id":"m1","parentId":null,"timestamp":1766052001000,"message":{"role":"user","content":"Summarize golden pi fixture"}}
+{"type":"message","id":"m2","parentId":"m1","timestamp":1766052005000,"message":{"role":"assistant","model":"claude-sonnet-4-5","stopReason":"stop","content":[{"type":"text","text":"Pi golden summary ready."}]}}

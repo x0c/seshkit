@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-18T12:10:00Z","message":{"type":"TurnBegin","payload":{"user_input":"Trigger kimi failure"}}}
+{"timestamp":"2026-12-18T12:10:02Z","type":"turn.ended","reason":"failed","error":"upstream timeout"}

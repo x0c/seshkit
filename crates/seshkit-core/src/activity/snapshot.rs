@@ -14,7 +14,7 @@ use crate::parsers::codex;
 use crate::transcript::{visit_codex_rows, TranscriptEvent};
 use crate::{ApiError, EXIT_ERROR};
 
-#[path = "runtimes.rs"]
+#[path = "runtimes/mod.rs"]
 mod runtimes;
 
 pub const ACTIVITY_SCHEMA: &str = "seshkit.activity/v1";
