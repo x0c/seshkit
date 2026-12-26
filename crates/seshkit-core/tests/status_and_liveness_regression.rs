@@ -773,3 +773,158 @@ fn antigravity_subagent_error_system_message_resolves_pending_async() {
     }
     assert_eq!(tracker.status_tag(None, "fix icon"), STATUS_DONE);
 }
+
+fn pb_varint(mut v: u64, out: &mut Vec<u8>) {
+    loop {
+        let mut b = (v & 0x7f) as u8;
+        v >>= 7;
+        if v != 0 {
+            b |= 0x80;
+        }
+        out.push(b);
+        if v == 0 {
+            break;
+        }
+    }
+}
+
+fn pb_field_varint(field: u64, v: u64, out: &mut Vec<u8>) {
+    pb_varint(field << 3, out);
+    pb_varint(v, out);
+}
+
+fn pb_field_bytes(field: u64, payload: &[u8], out: &mut Vec<u8>) {
+    pb_varint((field << 3) | 2, out);
+    pb_varint(payload.len() as u64, out);
+    out.extend_from_slice(payload);
+}
+
+#[test]
+fn antigravity_leaked_not_fully_idle_without_concrete_activity_settles_done() {
+    use seshkit_core::parsers::antigravity::decode_raw_summary_activity;
+
+    let home = temp_home("ag-leaked-nfi");
+    let root = home.join(".gemini/antigravity-cli");
+    let cid = "04e17e26-308d-47da-8634-327318f9de9e";
+    let logs = root.join("brain").join(cid).join(".system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(
+        logs.join("transcript_full.jsonl"),
+        concat!(
+            "{\"step_index\":413,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"created_at\":\"2026-12-26T06:16:41Z\",\"content\":\"<USER_REQUEST>\\n/repomem-sync\\n</USER_REQUEST>\"}\n",
+            "{\"step_index\":442,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"2026-12-26T06:18:33Z\",\"content\":\"Synced cleanly.\"}\n"
+        ),
+    )
+    .unwrap();
+
+    // Real bg task raw_summary: not_fully_idle(21)=1, has_activity(26)=1, background_task_count(29)=1.
+    let mut raw_with_bg = Vec::new();
+    pb_field_bytes(1, b"Investigate SQL approval", &mut raw_with_bg);
+    pb_field_varint(5, 1, &mut raw_with_bg); // CASCADE_RUN_STATUS_IDLE
+    pb_field_varint(21, 1, &mut raw_with_bg);
+    pb_field_varint(26, 1, &mut raw_with_bg);
+    pb_field_varint(29, 1, &mut raw_with_bg);
+
+    let d_bg = decode_raw_summary_activity(&raw_with_bg).unwrap();
+    assert!(d_bg.has_raw_summary);
+    assert_eq!(d_bg.background_task_count, 1);
+    assert!(d_bg.has_concrete_activity());
+
+    // Leaked raw_summary: not_fully_idle(21)=1, has_activity(26)=1, ZERO bg/children/subagents/waiting.
+    let mut raw_leaked = Vec::new();
+    pb_field_bytes(1, b"Investigate SQL approval", &mut raw_leaked);
+    pb_field_varint(5, 1, &mut raw_leaked);
+    pb_field_varint(21, 1, &mut raw_leaked);
+    pb_field_varint(26, 1, &mut raw_leaked);
+
+    let d_leaked = decode_raw_summary_activity(&raw_leaked).unwrap();
+    assert!(d_leaked.has_raw_summary);
+    assert!(!d_leaked.has_concrete_activity());
+    assert!(!d_leaked.corroborates_not_fully_idle());
+
+    // Active subagent raw_summary: field 30 = 1.
+    let mut raw_subagent = raw_leaked.clone();
+    pb_field_varint(30, 1, &mut raw_subagent);
+    assert!(decode_raw_summary_activity(&raw_subagent)
+        .unwrap()
+        .has_concrete_activity());
+
+    // Active child conversation raw_summary: field 18 = 1.
+    let mut raw_child = raw_leaked.clone();
+    pb_field_varint(18, 1, &mut raw_child);
+    assert!(decode_raw_summary_activity(&raw_child)
+        .unwrap()
+        .has_concrete_activity());
+
+    // Waiting steps raw_summary: field 8 non-empty.
+    let mut raw_waiting = raw_leaked.clone();
+    pb_field_bytes(8, b"\x08\x01", &mut raw_waiting);
+    assert!(decode_raw_summary_activity(&raw_waiting)
+        .unwrap()
+        .has_concrete_activity());
+
+    let sum_db_path = root.join("conversation_summaries.db");
+    let sum_db = Connection::open(&sum_db_path).unwrap();
+    sum_db
+        .execute_batch(
+            "CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT,
+                workspace_uris TEXT,
+                parent_conversation_id TEXT,
+                nesting_depth INTEGER,
+                status TEXT,
+                not_fully_idle INTEGER,
+                killed INTEGER,
+                last_modified_time TEXT,
+                has_waiting_steps INTEGER,
+                raw_summary BLOB
+             );",
+        )
+        .unwrap();
+
+    // 1) Control: genuine background_task_count = 1 MUST remain STATUS_PENDING.
+    sum_db
+        .execute(
+            "INSERT INTO conversation_summaries VALUES (?1, 'SQL', '[\"file:///tmp\"]', '', 0, 'CASCADE_RUN_STATUS_IDLE', 1, 0, '2026-12-26 06:18:43+00:00', 0, ?2)",
+            rusqlite::params![cid, &raw_with_bg],
+        )
+        .unwrap();
+    let parser = AntigravityParser;
+    let s1 = parser.scan_sessions(&scan_opts(&home)).unwrap();
+    assert_eq!(s1[0].status_tag, STATUS_PENDING);
+
+    // 2) Leaked not_fully_idle = 1 with background_task_count = 0 MUST invalidate cache and settle STATUS_DONE.
+    sum_db
+        .execute(
+            "UPDATE conversation_summaries SET raw_summary = ?1 WHERE conversation_id = ?2",
+            rusqlite::params![&raw_leaked, cid],
+        )
+        .unwrap();
+    let s2 = parser.scan_sessions(&scan_opts(&home)).unwrap();
+    assert_eq!(s2[0].status_tag, STATUS_DONE);
+    assert!(s2[0].completion_id.starts_with(STATUS_DONE));
+
+    // 3) SQL has_waiting_steps = 1 with leaked raw_summary MUST stay STATUS_PENDING.
+    sum_db
+        .execute(
+            "UPDATE conversation_summaries SET has_waiting_steps = 1 WHERE conversation_id = ?1",
+            [cid],
+        )
+        .unwrap();
+    let s3 = parser.scan_sessions(&scan_opts(&home)).unwrap();
+    assert_eq!(s3[0].status_tag, STATUS_PENDING);
+
+    // 4) Legacy NULL raw_summary + not_fully_idle = 1 conservatively stays STATUS_PENDING.
+    sum_db
+        .execute(
+            "UPDATE conversation_summaries SET has_waiting_steps = 0, raw_summary = NULL WHERE conversation_id = ?1",
+            [cid],
+        )
+        .unwrap();
+    let s4 = parser.scan_sessions(&scan_opts(&home)).unwrap();
+    assert_eq!(s4[0].status_tag, STATUS_PENDING);
+
+    drop(sum_db);
+    let _ = std::fs::remove_dir_all(home);
+}
