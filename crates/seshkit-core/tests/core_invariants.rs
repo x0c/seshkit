@@ -46,7 +46,10 @@ fn stale_completed_session_is_never_live_and_preserves_done_status() {
     assert_eq!(sessions.len(), 1);
     let s = &sessions[0];
     assert_eq!(s.status_tag, STATUS_DONE);
-    assert!(!s.live, "stale session without live process must never be live");
+    assert!(
+        !s.live,
+        "stale session without live process must never be live"
+    );
     assert_ne!(s.status_tag, STATUS_PENDING);
 
     let _ = std::fs::remove_dir_all(&home);
@@ -96,7 +99,9 @@ fn session_info_wire_json_contract_preserves_canonical_keys() {
     let sessions = ClaudeParser.scan_sessions(&scan_opts(&home)).unwrap();
     assert_eq!(sessions.len(), 1);
     let json = serde_json::to_value(&sessions[0]).expect("SessionInfo must serialize to JSON");
-    let obj = json.as_object().expect("SessionInfo JSON must be an object");
+    let obj = json
+        .as_object()
+        .expect("SessionInfo JSON must be an object");
 
     for required_key in [
         "source",
