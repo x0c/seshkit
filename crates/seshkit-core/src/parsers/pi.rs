@@ -167,6 +167,76 @@ pub(crate) fn active_messages<'a>(entries: &'a [Value]) -> Vec<&'a Value> {
     branch
 }
 
+fn active_branch_models(entries: &[Value]) -> Vec<String> {
+    let mut by_id: HashMap<&str, &Value> = HashMap::new();
+    let mut last_id: Option<&str> = None;
+    let mut all_msgs_have_id = true;
+
+    for item in entries {
+        let kind = item.get("type").and_then(Value::as_str);
+        let id = item
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        if let Some(id_str) = id {
+            by_id.insert(id_str, item);
+            last_id = Some(id_str);
+        } else if kind == Some("message") {
+            all_msgs_have_id = false;
+        }
+    }
+
+    let ordered: Vec<&Value> = if !all_msgs_have_id || last_id.is_none() {
+        entries.iter().collect()
+    } else {
+        let mut chain = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut cur = last_id;
+        while let Some(id) = cur {
+            if !seen.insert(id) {
+                break;
+            }
+            let Some(&entry) = by_id.get(id) else {
+                break;
+            };
+            chain.push(entry);
+            cur = entry
+                .get("parentId")
+                .and_then(Value::as_str)
+                .filter(|p| !p.is_empty() && by_id.contains_key(p));
+        }
+        chain.reverse();
+        chain
+    };
+
+    let mut tracker = crate::models::ModelTracker::default();
+    for entry in ordered {
+        match entry.get("type").and_then(Value::as_str) {
+            Some("model_change") => {
+                tracker.record_with_provider(
+                    entry.get("provider").and_then(Value::as_str),
+                    entry
+                        .get("modelId")
+                        .or_else(|| entry.get("model"))
+                        .and_then(Value::as_str),
+                );
+            }
+            Some("message") => {
+                if let Some(msg) = entry.get("message") {
+                    if msg.get("role").and_then(Value::as_str) == Some("assistant") {
+                        tracker.record_with_provider(
+                            msg.get("provider").and_then(Value::as_str),
+                            msg.get("model").and_then(Value::as_str),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    tracker.finish()
+}
+
 /// Field retention affects decoding cost, not event interpretation.
 pub(crate) enum HistoryDetail {
     Conversation,
@@ -554,6 +624,7 @@ fn parse_session_file_raw(
         terminal_error_kind,
         terminal_error_retryable,
         superseded_by: None,
+        models: active_branch_models(&entries),
     })
 }
 

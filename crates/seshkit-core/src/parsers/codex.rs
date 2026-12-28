@@ -248,6 +248,7 @@ fn parse_session_file_raw(
     let mut terminal_text = String::new();
     let mut terminal_err_kind = String::new();
     let mut terminal_err_code = String::new();
+    let mut models = crate::models::ModelTracker::default();
 
     for (idx, line) in jsonl::lines(&bytes, 0).enumerate() {
         let Some(entry) = crate::projection::listing_value(line, "codex_list") else {
@@ -258,6 +259,23 @@ fn parse_session_file_raw(
         }
         let entry_type = entry.get("type").and_then(Value::as_str).unwrap_or("");
         let payload = entry.get("payload");
+
+        if matches!(entry_type, "turn_context" | "event_msg" | "response_item") {
+            if let Some(p) = payload {
+                if let Some(m) = p
+                    .get("model")
+                    .or_else(|| {
+                        p.get("collaboration_mode")
+                            .and_then(|c| c.get("settings"))
+                            .and_then(|s| s.get("model"))
+                    })
+                    .or_else(|| p.get("info").and_then(|i| i.get("model")))
+                    .and_then(Value::as_str)
+                {
+                    models.record(m);
+                }
+            }
+        }
 
         if entry_type == "session_meta" {
             if let Some(p) = payload {
@@ -498,6 +516,7 @@ fn parse_session_file_raw(
         terminal_error_kind,
         terminal_error_retryable,
         superseded_by: None,
+        models: models.finish(),
     })
 }
 

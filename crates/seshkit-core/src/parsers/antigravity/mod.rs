@@ -164,10 +164,28 @@ fn parse_transcript_raw(
     let mut last_agent_pos: isize = -1;
     let mut event_time: Option<f64> = None;
     let mut tail_error_code: Option<u64> = None;
+    let mut explicit_models = crate::models::ModelTracker::default();
+    let mut selection_models = crate::models::ModelTracker::default();
 
     for (idx, entry) in super::antigravity_errors::rows(path, &bytes).enumerate() {
         if !entry.is_object() {
             continue;
+        }
+        if let Some(m) = entry
+            .get("model")
+            .or_else(|| entry.get("model_id"))
+            .or_else(|| entry.get("modelId"))
+            .or_else(|| entry.get("modelName"))
+            .and_then(Value::as_str)
+        {
+            explicit_models.record(m);
+        }
+        if entry.get("type").and_then(Value::as_str) == Some("USER_INPUT") {
+            if let Some(content) = entry.get("content").and_then(Value::as_str) {
+                if let Some(sel) = model_name_from_user_input(content) {
+                    selection_models.record(&sel);
+                }
+            }
         }
         if let Some(ts) = parse_json_timestamp(entry.get("timestamp"))
             .or_else(|| parse_json_timestamp(entry.get("created_at")))
@@ -320,7 +338,44 @@ fn parse_transcript_raw(
         terminal_error_kind,
         terminal_error_retryable,
         superseded_by: None,
+        models: if !explicit_models.is_empty() {
+            explicit_models.finish()
+        } else {
+            selection_models.finish()
+        },
     })
+}
+
+fn model_name_from_user_input(content: &str) -> Option<String> {
+    let open = "<USER_SETTINGS_CHANGE>";
+    let pos = content.rfind(open)?;
+    let after_open = &content[pos + open.len()..];
+    let block = match after_open.find("</USER_SETTINGS_CHANGE>") {
+        Some(close) => &after_open[..close],
+        None => after_open,
+    };
+    let setting_pos = block.find("`Model Selection`")?;
+    let after_setting = &block[setting_pos + "`Model Selection`".len()..];
+    let from_pos = after_setting.find("from")?;
+    let after_from = &after_setting[from_pos + "from".len()..];
+    let to_pos = after_from.find(" to ")?;
+    let raw = after_from[to_pos + " to ".len()..].trim_start();
+    let mut cut = raw.len();
+    for (idx, ch) in raw.char_indices() {
+        if ch == '\n' || ch == '\r' || ch == '<' {
+            cut = idx;
+            break;
+        }
+        if ch == '.' {
+            let next = raw[idx + 1..].chars().next();
+            if next.is_none() || next.is_some_and(|c| c.is_whitespace() || c == '<') {
+                cut = idx;
+                break;
+            }
+        }
+    }
+    let model = raw[..cut].trim().trim_end_matches('.').trim();
+    (!model.is_empty()).then(|| model.to_string())
 }
 
 impl RuntimeParser for AntigravityParser {

@@ -146,6 +146,33 @@ fn parse_chat_raw(dir: &Path, home: &Path) -> Option<SessionInfo> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
     let store = dir.join("store.db");
+    let mut models = crate::models::ModelTracker::default();
+    if let Some(m) = meta
+        .get("lastUsedModel")
+        .or_else(|| meta.get("model"))
+        .and_then(Value::as_str)
+    {
+        models.record(m);
+    }
+    let decode_store_meta = |conn: &Connection| -> Option<Value> {
+        let raw_meta = conn
+            .query_row("SELECT value FROM meta WHERE key = '0'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .ok()?;
+        if raw_meta.trim().starts_with('{') {
+            serde_json::from_str::<Value>(&raw_meta).ok()
+        } else {
+            // Hex-encoded UTF-8 JSON stored by Cursor CLI.
+            let hex_bytes: Option<Vec<u8>> = raw_meta.len().is_multiple_of(2).then(|| {
+                (0..raw_meta.len())
+                    .step_by(2)
+                    .filter_map(|i| u8::from_str_radix(&raw_meta[i..i + 2], 16).ok())
+                    .collect()
+            });
+            hex_bytes.and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        }
+    };
     if first.is_empty() && native_title.is_none() {
         let conn = connect_ro(&store).ok()?;
         let has_rows: bool = conn
@@ -158,30 +185,34 @@ fn parse_chat_raw(dir: &Path, home: &Path) -> Option<SessionInfo> {
         if !has_rows {
             return None;
         }
-        // Recover native title from store.db meta table for store-only CLI sessions.
-        if let Ok(raw_meta) = conn.query_row("SELECT value FROM meta WHERE key = '0'", [], |r| {
-            r.get::<_, String>(0)
-        }) {
-            let decoded = if raw_meta.trim().starts_with('{') {
-                serde_json::from_str::<Value>(&raw_meta).ok()
-            } else {
-                // Hex-encoded UTF-8 JSON stored by Cursor CLI.
-                let hex_bytes: Option<Vec<u8>> = raw_meta.len().is_multiple_of(2).then(|| {
-                    (0..raw_meta.len())
-                        .step_by(2)
-                        .filter_map(|i| u8::from_str_radix(&raw_meta[i..i + 2], 16).ok())
-                        .collect()
-                });
-                hex_bytes.and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            };
+        // Recover native title and model from store.db meta table for store-only CLI sessions.
+        if let Some(decoded) = decode_store_meta(&conn) {
             if let Some(name) = decoded
-                .as_ref()
-                .and_then(|v| v.get("name"))
+                .get("name")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && *s != "New Agent")
             {
                 native_title = Some(name.to_string());
+            }
+            if let Some(m) = decoded
+                .get("lastUsedModel")
+                .or_else(|| decoded.get("model"))
+                .and_then(Value::as_str)
+            {
+                models.record(m);
+            }
+        }
+    } else if store.is_file() {
+        if let Ok(conn) = connect_ro(&store) {
+            if let Some(decoded) = decode_store_meta(&conn) {
+                if let Some(m) = decoded
+                    .get("lastUsedModel")
+                    .or_else(|| decoded.get("model"))
+                    .and_then(Value::as_str)
+                {
+                    models.record(m);
+                }
             }
         }
     }
@@ -242,6 +273,7 @@ fn parse_chat_raw(dir: &Path, home: &Path) -> Option<SessionInfo> {
         terminal_error_kind: None,
         terminal_error_retryable: None,
         superseded_by: None,
+        models: models.finish(),
     })
 }
 

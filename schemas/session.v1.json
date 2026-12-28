@@ -112,6 +112,13 @@
         "null"
       ],
       "description": "Advisory retryable flag for the terminal failure; absent when unknown."
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Distinct non-placeholder model identifiers observed in native session history, ordered most-recently-used first; absent when no model is recorded."
     }
   },
   "additionalProperties": true

@@ -20,6 +20,27 @@ pub(crate) mod history;
 
 pub struct OpenCodeParser;
 
+fn record_opencode_row_model(models: &mut crate::models::ModelTracker, row: &Value) {
+    let top_provider = row.get("providerID").and_then(Value::as_str);
+    let top_model = row.get("modelID").and_then(Value::as_str);
+    if top_model.is_some() {
+        models.record_with_provider(top_provider, top_model);
+    }
+    if let Some(nested) = row.get("model").and_then(Value::as_object) {
+        let nested_provider = nested
+            .get("providerID")
+            .and_then(Value::as_str)
+            .or(top_provider);
+        let nested_model = nested
+            .get("modelID")
+            .or_else(|| nested.get("id"))
+            .and_then(Value::as_str);
+        if nested_model.is_some() {
+            models.record_with_provider(nested_provider, nested_model);
+        }
+    }
+}
+
 /// `<data>/opencode/opencode.db` with `<data>` = `XDG_DATA_HOME` or
 /// `~/.local/share` on every OS, plus channel databases `opencode-<channel>.db`
 /// beside it. `OPENCODE_DB` names the file (relative to the data dir) or an
@@ -449,6 +470,7 @@ fn scan_v2_db(
         let mut event_time: Option<f64> = None;
         let mut size_bytes: u64 = 0;
         let mut loop_count: u64 = 0;
+        let mut models = crate::models::ModelTracker::default();
 
         let session_parts = if has_session_part {
             load_session_parts(conn, &meta.id).unwrap_or_default()
@@ -509,6 +531,7 @@ fn scan_v2_db(
             let Some(data) = crate::projection::listing_value(raw_data, "opencode_list") else {
                 continue;
             };
+            record_opencode_row_model(&mut models, &data);
             let pos = idx as isize;
             let role = data.get("role").and_then(Value::as_str).unwrap_or(row_type);
 
@@ -699,6 +722,7 @@ fn scan_v2_db(
             terminal_error_kind,
             terminal_error_retryable,
             superseded_by: None,
+            models: models.finish(),
         };
         if cacheable && cache.is_some() {
             let payload = serde_json::to_string(&info).ok();
@@ -836,6 +860,7 @@ fn scan_v1_db(
         let mut event_time: Option<f64> = None;
         let mut size_bytes: u64 = 0;
         let mut loop_count: u64 = 0;
+        let mut models = crate::models::ModelTracker::default();
 
         let Ok(mrows) = msg_stmt.query_map([&id], |r| {
             Ok((
@@ -862,6 +887,7 @@ fn scan_v1_db(
             let Ok(msg) = serde_json::from_str::<Value>(&raw_data) else {
                 continue;
             };
+            record_opencode_row_model(&mut models, &msg);
             let role = msg.get("role").and_then(Value::as_str).unwrap_or("");
             let mut texts = Vec::new();
             let mut has_non_empty_part = false;
@@ -1034,6 +1060,7 @@ fn scan_v1_db(
             terminal_error_kind,
             terminal_error_retryable,
             superseded_by: None,
+            models: models.finish(),
         };
         if cacheable && cache.is_some() {
             let payload = serde_json::to_string(&info).ok();

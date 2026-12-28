@@ -280,6 +280,7 @@ fn parse_wire_file(
         terminal_error_kind: None,
         terminal_error_retryable: None,
         superseded_by: None,
+        models: Vec::new(),
     })
 }
 

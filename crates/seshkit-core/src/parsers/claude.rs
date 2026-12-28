@@ -202,6 +202,7 @@ fn parse_session_file_raw(
     let mut terminal_anchor = String::new();
     let mut terminal_text = String::new();
     let mut event_time: Option<f64> = None;
+    let mut models = crate::models::ModelTracker::default();
 
     for (idx, line) in jsonl::lines(&bytes, 0).enumerate() {
         let Some(entry) = jsonl::parse(line) else {
@@ -363,6 +364,9 @@ fn parse_session_file_raw(
             let Some(msg) = entry.get("message").and_then(Value::as_object) else {
                 continue;
             };
+            if let Some(m) = msg.get("model").and_then(Value::as_str) {
+                models.record(m);
+            }
             let is_api_err = entry.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true);
             let content = msg.get("content");
             let text = extract_text(content);
@@ -517,6 +521,7 @@ fn parse_session_file_raw(
         terminal_error_kind,
         terminal_error_retryable,
         superseded_by,
+        models: models.finish(),
     })
 }
 

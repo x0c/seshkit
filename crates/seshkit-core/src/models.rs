@@ -257,6 +257,66 @@ pub fn completion_id_for(status_tag: &str, anchor: &str, tail_text: &str) -> Str
     format!("{status_tag}:{hex}")
 }
 
+/// Tracks distinct non-placeholder model identifiers observed while scanning a
+/// session forward in chronological order, yielding them most-recently-used first.
+#[derive(Debug, Default)]
+pub(crate) struct ModelTracker {
+    chronological: Vec<String>,
+}
+
+impl ModelTracker {
+    pub const MAX_MODELS: usize = 32;
+
+    pub fn record(&mut self, raw: &str) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("<synthetic>")
+            || trimmed.eq_ignore_ascii_case("synthetic")
+            || trimmed.eq_ignore_ascii_case("default")
+        {
+            return;
+        }
+        if let Some(pos) = self
+            .chronological
+            .iter()
+            .position(|existing| existing.eq_ignore_ascii_case(trimmed))
+        {
+            self.chronological.remove(pos);
+        }
+        self.chronological.push(trimmed.to_string());
+        if self.chronological.len() > Self::MAX_MODELS {
+            let overflow = self.chronological.len() - Self::MAX_MODELS;
+            self.chronological.drain(0..overflow);
+        }
+    }
+
+    pub fn record_with_provider(&mut self, provider: Option<&str>, model: Option<&str>) {
+        let Some(m) = model.map(str::trim).filter(|s| !s.is_empty()) else {
+            return;
+        };
+        if let Some(p) = provider.map(str::trim).filter(|s| !s.is_empty()) {
+            let prefix = format!("{p}/");
+            if m.len() >= prefix.len() && m[..prefix.len()].eq_ignore_ascii_case(&prefix) {
+                self.record(m);
+            } else {
+                self.record(&format!("{p}/{m}"));
+            }
+        } else {
+            self.record(m);
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.chronological.is_empty()
+    }
+
+    /// Returns distinct models ordered most-recently-used first.
+    pub fn finish(mut self) -> Vec<String> {
+        self.chronological.reverse();
+        self.chronological
+    }
+}
+
 /// Unified session metadata returned by every runtime parser.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionInfo {
@@ -293,6 +353,8 @@ pub struct SessionInfo {
     pub terminal_error_retryable: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
 }
 
 impl SessionInfo {
@@ -353,6 +415,9 @@ impl SessionInfo {
         }
         if let Some(ref sup) = self.superseded_by {
             payload["superseded_by"] = sup.as_str().into();
+        }
+        if !self.models.is_empty() {
+            payload["models"] = serde_json::json!(self.models);
         }
         if fields.is_some_and(|fields| fields.iter().any(|key| key == "first_user")) {
             payload["first_user"] = clip_chars(&self.first_user_msg, EXCERPT_LIMIT).into();

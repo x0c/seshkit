@@ -67,6 +67,12 @@ const OPENCODE: Fields = &[
     ("outcome", Raw),
     ("description", Raw),
     ("metadata", Nested(&[("source", Raw)])),
+    ("modelID", Raw),
+    ("providerID", Raw),
+    (
+        "model",
+        Nested(&[("id", Raw), ("modelID", Raw), ("providerID", Raw)]),
+    ),
 ];
 
 const OPENCODE_HISTORY_PART: Fields = &[("type", Raw), ("text", Raw), ("synthetic", Raw)];
@@ -97,6 +103,12 @@ const CODEX_LIST: Fields = &[
             ("thread_source", Raw),
             ("source", Raw),
             ("content", CONTENT),
+            ("model", Raw),
+            ("info", Nested(&[("model", Raw)])),
+            (
+                "collaboration_mode",
+                Nested(&[("settings", Nested(&[("model", Raw)]))]),
+            ),
         ]),
     ),
 ];
@@ -130,6 +142,8 @@ const PI_FIELDS: Fields = &[
     ("cwd", Raw),
     ("timestamp", Raw),
     ("name", Raw),
+    ("provider", Raw),
+    ("modelId", Raw),
     (
         "message",
         Nested(&[
@@ -137,6 +151,8 @@ const PI_FIELDS: Fields = &[
             ("timestamp", Raw),
             ("stopReason", Raw),
             ("errorMessage", Raw),
+            ("provider", Raw),
+            ("model", Raw),
             (
                 "content",
                 Nested(&[("type", Raw), ("text", Raw), ("thinking", Raw)]),
