@@ -324,3 +324,201 @@ pub(crate) fn finalize_session(
     info.cwd_display = display_cwd(&info.cwd, &opts.home);
     Some(info)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+
+    struct TempHome(PathBuf);
+
+    impl TempHome {
+        fn new(tag: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "seshkit-cache-test-{tag}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempHome {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn sample_session(id: &str, cwd: &str) -> SessionInfo {
+        SessionInfo {
+            source: "codex".into(),
+            id: id.into(),
+            short_id: id.chars().take(8).collect(),
+            cwd: cwd.into(),
+            cwd_display: cwd.into(),
+            mtime: 1_700_000_000.0,
+            display_time: String::new(),
+            time_source: "event".into(),
+            event_time: Some(1_700_000_000.0),
+            file_mtime: 1_700_000_000.0,
+            size_bytes: 128,
+            size_kb: 0.1,
+            native_title: None,
+            fallback_title: "Fix the bug".into(),
+            status_tag: "done".into(),
+            live: false,
+            pid: None,
+            pid_started_at: None,
+            first_user_msg: "Fix the bug".into(),
+            last_user_msg: "Fix the bug".into(),
+            last_agent_msg: "Done".into(),
+            last_msg_role: Some("assistant".into()),
+            path: "/tmp/rollout.jsonl".into(),
+            loop_count: None,
+            completion_id: String::new(),
+            terminal_error_kind: None,
+            terminal_error_retryable: None,
+            superseded_by: None,
+            models: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn cache_roundtrip_hits_and_invalidates_on_stamp_runtime_or_loop_flag_mismatch() {
+        let tmp = TempHome::new("roundtrip");
+        let mut cache = SessionMetaCache::open(&tmp.0).expect("open cache");
+        let info = sample_session("sess-1", tmp.0.to_str().unwrap());
+        let payload = serde_json::to_string(&info).unwrap();
+
+        cache.put_batch(
+            "codex",
+            false,
+            &[CacheWrite {
+                key: "k1".into(),
+                stamp_a: 100,
+                stamp_b: 200,
+                is_empty: false,
+                payload: Some(payload),
+            }],
+        );
+
+        let hit = cache.get("codex", "k1", 100, 200, false);
+        assert_eq!(hit.unwrap().unwrap().id, "sess-1");
+
+        // Freshness stamp mismatch -> cache miss
+        assert!(cache.get("codex", "k1", 101, 200, false).is_none());
+        assert!(cache.get("codex", "k1", 100, 201, false).is_none());
+        // Different count_loops flag -> isolated
+        assert!(cache.get("codex", "k1", 100, 200, true).is_none());
+        // Different runtime -> isolated
+        assert!(cache.get("claude", "k1", 100, 200, false).is_none());
+    }
+
+    #[test]
+    fn cache_returns_empty_tombstone_and_handles_corrupt_payload() {
+        let tmp = TempHome::new("tombstone");
+        let mut cache = SessionMetaCache::open(&tmp.0).expect("open cache");
+
+        cache.put_batch(
+            "claude",
+            true,
+            &[
+                CacheWrite {
+                    key: "empty-file".into(),
+                    stamp_a: 10,
+                    stamp_b: 20,
+                    is_empty: true,
+                    payload: None,
+                },
+                CacheWrite {
+                    key: "corrupt-file".into(),
+                    stamp_a: 10,
+                    stamp_b: 20,
+                    is_empty: false,
+                    payload: Some("{not-valid-json".into()),
+                },
+            ],
+        );
+
+        // Cached empty file returns Some(None) (hit with no session)
+        assert!(matches!(
+            cache.get("claude", "empty-file", 10, 20, true),
+            Some(None)
+        ));
+        // Corrupt JSON degrades gracefully to cache miss (None)
+        assert!(cache.get("claude", "corrupt-file", 10, 20, true).is_none());
+    }
+
+    #[test]
+    fn cache_reopens_cleanly_after_sqlite_file_recreation() {
+        let tmp = TempHome::new("recreate");
+        let db_path = SessionMetaCache::cache_path(&tmp.0);
+        {
+            let mut cache = SessionMetaCache::open(&tmp.0).expect("open first");
+            cache.put_batch(
+                "pi",
+                false,
+                &[CacheWrite {
+                    key: "s1".into(),
+                    stamp_a: 1,
+                    stamp_b: 2,
+                    is_empty: true,
+                    payload: None,
+                }],
+            );
+            assert!(matches!(cache.get("pi", "s1", 1, 2, false), Some(None)));
+        }
+
+        std::fs::remove_file(&db_path).unwrap();
+        let reopened = SessionMetaCache::open(&tmp.0).expect("reopen after delete");
+        assert!(reopened.get("pi", "s1", 1, 2, false).is_none());
+    }
+
+    #[test]
+    fn fnv1a_bytes_is_deterministic_and_boundary_sensitive() {
+        let a = fnv1a_bytes(&[b"ab", b"c"]);
+        let b = fnv1a_bytes(&[b"a", b"bc"]);
+        assert_eq!(a, fnv1a_bytes(&[b"ab", b"c"]));
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn finalize_session_filters_missing_cwd_and_applies_title_override() {
+        let tmp = TempHome::new("finalize");
+        let existing_cwd = tmp.0.to_str().unwrap().to_string();
+        let missing_cwd = tmp.0.join("does-not-exist").to_str().unwrap().to_string();
+
+        let opts_strict = ScanOptions {
+            home: tmp.0.clone(),
+            include_missing_cwd: false,
+            limit: 0,
+        };
+        assert!(
+            finalize_session(sample_session("s-miss", &missing_cwd), &opts_strict, None).is_none()
+        );
+
+        let opts_keep = ScanOptions {
+            home: tmp.0.clone(),
+            include_missing_cwd: true,
+            limit: 0,
+        };
+        assert!(
+            finalize_session(sample_session("s-miss", &missing_cwd), &opts_keep, None).is_some()
+        );
+
+        let long_title = format!("{}\nsecond line ignored", "A".repeat(80));
+        let finalized = finalize_session(
+            sample_session("s-ok", &existing_cwd),
+            &opts_strict,
+            Some(Some(long_title)),
+        )
+        .expect("existing cwd kept");
+        assert_eq!(finalized.fallback_title.chars().count(), 60);
+        assert!(!finalized.display_time.is_empty());
+    }
+}
