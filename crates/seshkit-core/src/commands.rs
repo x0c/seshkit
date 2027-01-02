@@ -10,7 +10,118 @@ use crate::models::{
 };
 use crate::parsers::{parser_by_id, registered_parsers, RuntimeParser, ScanOptions};
 use crate::paths::{assert_safe_output, atomic_write_json};
+use crate::redact::{redact_json_value, RedactOptions};
 use crate::timeutil::format_message_time;
+
+/// Return `true` when `cwd` or an ancestor contains a `.seshkit-ignore` marker
+/// (unless `SESHKIT_INCLUDE_EPHEMERAL=1` is set).
+pub fn is_ignored_cwd(cwd: &str) -> bool {
+    if cwd.is_empty() {
+        return false;
+    }
+    if std::env::var("SESHKIT_INCLUDE_EPHEMERAL").as_deref() == Ok("1") {
+        return false;
+    }
+    let mut cur = Some(Path::new(cwd));
+    while let Some(dir) = cur {
+        if dir.join(".seshkit-ignore").exists() {
+            return true;
+        }
+        cur = dir.parent();
+    }
+    false
+}
+
+/// Match `cwd` against an optional `--root <dir>` workspace filter (prefix or substring).
+pub fn cwd_matches_root(cwd: &str, root: Option<&str>) -> bool {
+    let Some(raw) = root.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let needle = raw.trim_end_matches('/').to_lowercase();
+    let haystack = cwd.trim_end_matches('/').to_lowercase();
+    if haystack == needle {
+        return true;
+    }
+    if haystack.starts_with(&needle) && haystack[needle.len()..].starts_with('/') {
+        return true;
+    }
+    haystack.contains(&needle)
+}
+
+/// Validate output safety and atomically write UTF-8 text (e.g. ATIF-v2.0 NDJSON).
+pub fn write_safe_output_text(
+    output_path: &Path,
+    home: &Path,
+    selected: &[PathBuf],
+    text: &str,
+) -> Result<(PathBuf, u64), ApiError> {
+    use std::fs::{self, OpenOptions};
+    use std::io::{BufWriter, Write};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    assert_safe_output(output_path, home, selected).map_err(ApiError::usage)?;
+    let abs_out = if output_path.is_absolute() {
+        output_path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| ApiError::new("usage_error", e.to_string(), EXIT_USAGE))?
+            .join(output_path)
+    };
+    let parent = abs_out.parent().unwrap_or_else(|| Path::new("."));
+    if !parent.is_dir() {
+        return Err(ApiError::usage(format!(
+            "output directory does not exist: {}",
+            parent.display()
+        )));
+    }
+    if abs_out.is_dir() {
+        return Err(ApiError::usage(format!(
+            "output path is a directory: {}",
+            abs_out.display()
+        )));
+    }
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = parent.join(format!(".seshkit-{}-{nonce}.tmp", std::process::id()));
+    let write_res = (|| -> std::io::Result<()> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        let mut writer = BufWriter::with_capacity(64 * 1024, file);
+        writer.write_all(text.as_bytes())?;
+        writer.flush()?;
+        writer.get_ref().sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(ApiError::new("usage_error", e.to_string(), EXIT_USAGE));
+    }
+    if let Err(e) = fs::rename(&tmp_path, &abs_out) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(ApiError::new("usage_error", e.to_string(), EXIT_USAGE));
+    }
+    let bytes = fs::metadata(&abs_out).map(|m| m.len()).unwrap_or(0);
+    Ok((abs_out, bytes))
+}
+
+/// Validate output safety and atomically write a JSON envelope.
+pub fn write_safe_output_json<T: serde::Serialize>(
+    output_path: &Path,
+    home: &Path,
+    selected: &[PathBuf],
+    payload: &T,
+    compact: bool,
+) -> Result<(PathBuf, u64), ApiError> {
+    assert_safe_output(output_path, home, selected).map_err(ApiError::usage)?;
+    let written = atomic_write_json(output_path, payload, compact)
+        .map_err(|e| ApiError::new("usage_error", e.to_string(), EXIT_USAGE))?;
+    let output_bytes = std::fs::metadata(&written).map(|m| m.len()).unwrap_or(0);
+    Ok((written, output_bytes))
+}
 
 #[derive(Debug, Clone)]
 pub struct ExportQuery {
@@ -20,9 +131,12 @@ pub struct ExportQuery {
     pub until: Option<f64>,
     pub status: Option<String>,
     pub cwd: Option<String>,
+    pub root: Option<String>,
+    pub include_ignored: bool,
     pub limit: usize,
     pub include_errors: bool,
     pub include_missing_cwd: bool,
+    pub redact: Option<RedactOptions>,
     pub compact: bool,
     pub out: Option<PathBuf>,
 }
@@ -33,6 +147,8 @@ pub struct ListQuery {
     pub runtime: Option<String>,
     pub status: Option<String>,
     pub cwd: Option<String>,
+    pub root: Option<String>,
+    pub include_ignored: bool,
     pub live_only: bool,
     pub limit: usize,
     pub top: Option<usize>,
@@ -64,6 +180,7 @@ pub struct ShowQuery {
     pub full: bool,
     pub include_errors: bool,
     pub include_missing_cwd: bool,
+    pub redact: Option<RedactOptions>,
     pub compact: bool,
     pub fields: Option<String>,
     pub out: Option<PathBuf>,
@@ -157,6 +274,12 @@ pub fn run_list(q: &ListQuery) -> Result<serde_json::Value, ApiError> {
     let mut candidates: Vec<SessionInfo> = all_sessions
         .into_iter()
         .filter(|s| {
+            if !q.include_ignored && is_ignored_cwd(&s.cwd) {
+                return false;
+            }
+            if !cwd_matches_root(&s.cwd, q.root.as_deref()) {
+                return false;
+            }
             if let Some(ref st) = q.status {
                 if status_label(&s.status_tag) != st.as_str() {
                     return false;
@@ -651,6 +774,11 @@ pub fn run_show(q: &ShowQuery) -> Result<serde_json::Value, ApiError> {
             serde_json::json!(total_messages),
         );
     }
+    if let Some(ref opts) = q.redact {
+        if opts.any_enabled() {
+            redact_json_value(&mut payload, &q.home, opts);
+        }
+    }
 
     if let Some(ref out_path) = q.out {
         assert_safe_output(out_path, &q.home, &[Path::new(&session.path)])
@@ -686,6 +814,11 @@ pub fn run_show(q: &ShowQuery) -> Result<serde_json::Value, ApiError> {
             );
             obj.insert("messages_omitted".to_string(), serde_json::json!(true));
         }
+        if let Some(ref opts) = q.redact {
+            if opts.any_enabled() {
+                redact_json_value(&mut summary, &q.home, opts);
+            }
+        }
         return Ok(summary);
     }
 
@@ -718,6 +851,12 @@ pub fn run_export(q: &ExportQuery) -> Result<serde_json::Value, ApiError> {
     let mut candidates: Vec<SessionInfo> = all_sessions
         .into_iter()
         .filter(|s| {
+            if !q.include_ignored && is_ignored_cwd(&s.cwd) {
+                return false;
+            }
+            if !cwd_matches_root(&s.cwd, q.root.as_deref()) {
+                return false;
+            }
             if let Some(since) = q.since {
                 if s.mtime < since {
                     return false;
@@ -807,6 +946,11 @@ pub fn run_export(q: &ExportQuery) -> Result<serde_json::Value, ApiError> {
                 "scan_errors".to_string(),
                 serde_json::to_value(scan_errors).unwrap_or_default(),
             );
+        }
+    }
+    if let Some(ref opts) = q.redact {
+        if opts.any_enabled() {
+            redact_json_value(&mut data, &q.home, opts);
         }
     }
 

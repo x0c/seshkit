@@ -23,6 +23,7 @@ Standalone Rust library (`crates/seshkit-core`) and native JSON CLI (`crates/ses
 - `docs/NATIVE_STATS_ENGINE_DESIGN.md`: Multi-core Rust activity/usage projection over a time window (sub-second target), record-time attribution, parity rules against the Python reference, performance design and verification.
 - `docs/RUST_CORE_MIGRATION_DESIGN.md`: Full Rust rewrite (`seshkit-core`, `seshkit-cli`, M1–M5 Python-retirement roadmap and parity status) alongside historical PyO3 acceleration, differential verification, and local release/build mechanics.
 - `docs/LISTING_CLI_EXPORT_KNOWLEDGE_BASE.md`: Snapshot CLI/export surface and the separate JSONL stream route: output contracts, reference resolution, excerpt rules, stream entry points and atomic write safety.
+- `docs/EVAL_TELEMETRY_DESIGN.md`: Read-only evaluation and audit telemetry (R1–R8): provenance/media, true MCP/skill extraction, paired tool/shell stats, 6-bucket temporal waterfall, context/KV-cache space, cross-session write collisions, subagent tree rollups, trajectory health, tail integrity, redaction, and ATIF v2.0 `.atif.jsonl` export.
 
 ## Hard constraints (agent)
 

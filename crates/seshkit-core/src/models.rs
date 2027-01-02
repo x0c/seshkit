@@ -26,6 +26,7 @@ pub const DEFAULT_LIST_FIELDS: &[&str] = &[
     "cwd_display",
     "last_user",
     "last_agent",
+    "models",
 ];
 
 pub const DEFAULT_SEARCH_FIELDS: &[&str] = &[
@@ -357,6 +358,59 @@ pub struct SessionInfo {
     pub models: Vec<String>,
 }
 
+fn is_image_path_token(token: &str) -> bool {
+    let trimmed = token.trim();
+    if !(trimmed.starts_with('/') || trimmed.starts_with("~/")) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    [".jpg", ".jpeg", ".png", ".webp", ".gif"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+fn is_upload_path_token(token: &str) -> bool {
+    let trimmed = token.trim();
+    if !(trimmed.starts_with('/') || trimmed.starts_with("~/")) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.contains("/uploads/") || lower.contains("/remote/uploads/")
+}
+
+fn humanize_first_user_title(raw: &str) -> String {
+    let mut rest = raw.trim();
+    let mut last_label: Option<String> = None;
+    loop {
+        let Some((token, after)) = rest
+            .split_once(char::is_whitespace)
+            .or_else(|| (!rest.is_empty()).then_some((rest, "")))
+        else {
+            break;
+        };
+        if is_image_path_token(token) {
+            if let Some(base) = token.rsplit('/').next().filter(|s| !s.is_empty()) {
+                last_label = Some(format!("[image] {base}"));
+            }
+            rest = after.trim_start();
+        } else if is_upload_path_token(token) {
+            if let Some(base) = token.rsplit('/').next().filter(|s| !s.is_empty()) {
+                last_label = Some(format!("[upload] {base}"));
+            }
+            rest = after.trim_start();
+        } else {
+            break;
+        }
+    }
+    if !rest.is_empty() {
+        return rest.chars().take(60).collect();
+    }
+    if let Some(label) = last_label {
+        return label.chars().take(60).collect();
+    }
+    raw.trim().chars().take(60).collect()
+}
+
 impl SessionInfo {
     pub fn key(&self) -> String {
         format!("{}:{}", self.source, self.id)
@@ -370,12 +424,21 @@ impl SessionInfo {
             }
         }
         let fb = self.fallback_title.trim();
+        let first = self.first_user_msg.trim();
         if !fb.is_empty() {
+            let fb_is_raw_first_prefix = !first.is_empty() && first.starts_with(fb);
+            let fb_is_path = fb.starts_with('/') || fb.starts_with("~/");
+            if fb_is_raw_first_prefix || fb_is_path {
+                let source = if fb_is_raw_first_prefix { first } else { fb };
+                let humanized = humanize_first_user_title(source);
+                if !humanized.is_empty() {
+                    return humanized;
+                }
+            }
             return fb.to_string();
         }
-        let first = self.first_user_msg.trim();
         if !first.is_empty() {
-            return first.chars().take(60).collect();
+            return humanize_first_user_title(first);
         }
         if !self.short_id.is_empty() {
             return self.short_id.clone();
@@ -500,5 +563,82 @@ mod tests {
         let trimmed = trim_summary(&long, 120);
         assert_eq!(trimmed.chars().count(), 121);
         assert!(trimmed.ends_with('…'));
+    }
+
+    #[test]
+    fn resolve_title_humanizes_leading_image_paths() {
+        let base = SessionInfo {
+            source: "claude".into(),
+            id: "s1".into(),
+            short_id: "s1".into(),
+            cwd: "/tmp/repo".into(),
+            cwd_display: "/tmp/repo".into(),
+            mtime: 1.0,
+            display_time: "2026-12-01 00:00".into(),
+            time_source: "file_mtime".into(),
+            event_time: None,
+            file_mtime: 1.0,
+            size_bytes: 0,
+            size_kb: 0.0,
+            native_title: None,
+            fallback_title: String::new(),
+            status_tag: String::new(),
+            live: false,
+            pid: None,
+            pid_started_at: None,
+            first_user_msg: "/var/tmp/upload/screenshot.PNG".into(),
+            last_user_msg: String::new(),
+            last_agent_msg: String::new(),
+            last_msg_role: None,
+            path: String::new(),
+            loop_count: None,
+            completion_id: String::new(),
+            terminal_error_kind: None,
+            terminal_error_retryable: None,
+            superseded_by: None,
+            models: Vec::new(),
+        };
+        assert_eq!(base.resolve_title(), "[image] screenshot.PNG");
+
+        let mut with_prompt = base.clone();
+        with_prompt.first_user_msg = "~/Desktop/shot.jpg Fix the button alignment".into();
+        assert_eq!(with_prompt.resolve_title(), "Fix the button alignment");
+
+        let mut with_native = base.clone();
+        with_native.native_title = Some("Explicit Title".into());
+        assert_eq!(with_native.resolve_title(), "Explicit Title");
+
+        let mut truncated_upload_fb = base.clone();
+        truncated_upload_fb.first_user_msg =
+            "/Users/sample/.cache/app/remote/uploads/17988075503.jpg".into();
+        truncated_upload_fb.fallback_title =
+            "/Users/sample/.cache/app/remote/uploads/17988075503".into();
+        assert_eq!(
+            truncated_upload_fb.resolve_title(),
+            "[image] 17988075503.jpg"
+        );
+
+        let mut truncated_upload_no_ext = base.clone();
+        truncated_upload_no_ext.first_user_msg = String::new();
+        truncated_upload_no_ext.fallback_title =
+            "/Users/sample/.cache/app/remote/uploads/17988075503".into();
+        assert_eq!(
+            truncated_upload_no_ext.resolve_title(),
+            "[upload] 17988075503"
+        );
+
+        let mut raw_fb_with_prompt = base.clone();
+        raw_fb_with_prompt.first_user_msg =
+            "/Users/sample/.cache/app/remote/uploads/17988075503.png Fix the login button".into();
+        raw_fb_with_prompt.fallback_title =
+            "/Users/sample/.cache/app/remote/uploads/17988075503.png Fix".into();
+        assert_eq!(raw_fb_with_prompt.resolve_title(), "Fix the login button");
+
+        let mut plain_path_text = base;
+        plain_path_text.first_user_msg = "Check /var/tmp/upload/screenshot.png please".into();
+        assert_eq!(
+            plain_path_text.resolve_title(),
+            "Check /var/tmp/upload/screenshot.png please"
+        );
     }
 }

@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/x0c/seshkit/schemas/mcp.v1.json",
+  "title": "SeshKit MCP Invocations (seshkit.mcp/v1)",
+  "description": "Normalized cross-runtime MCP invocation dataset extracted strictly from structured tool calls and native MCP event records (never raw text substrings in prompts or listings), with server/tool summaries and evidence.",
+  "type": "object",
+  "required": ["schema", "summary"],
+  "properties": {
+    "schema": { "const": "seshkit.mcp/v1" },
+    "state": {
+      "type": "string",
+      "enum": ["available", "empty", "unavailable", "unsupported"]
+    },
+    "runtime": { "type": "string" },
+    "session_id": { "type": ["string", "null"] },
+    "coverage": {
+      "type": "string",
+      "enum": ["complete", "partial", "unknown", "not_recorded", "unsupported"]
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "excluded_runtimes": {
+      "type": "array",
+      "description": "Runtimes skipped because MCP invocations are unsupported or unreadable in native history.",
+      "items": {
+        "type": "object",
+        "required": ["runtime", "reason"],
+        "properties": {
+          "runtime": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "invocations": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/invocation" }
+    },
+    "summary": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/summaryRow" }
+    }
+  },
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "required": ["origin"],
+      "properties": {
+        "origin": { "type": "string", "enum": ["native", "inferred", "unknown"] },
+        "field": { "type": ["string", "null"] },
+        "record": { "type": ["string", "null"] }
+      }
+    },
+    "invocation": {
+      "type": "object",
+      "required": ["server", "tool", "invocation_mode", "status", "evidence"],
+      "properties": {
+        "server": { "type": "string", "minLength": 1, "description": "Canonicalized MCP server identifier (e.g. hyphen/underscore normalized)." },
+        "raw_server": { "type": "string", "description": "Exact observed server identifier before normalization." },
+        "tool": { "type": "string", "minLength": 1 },
+        "invocation_mode": {
+          "type": "string",
+          "enum": ["direct", "code_mode", "generic_wrapper", "eager_prefixed", "event_msg", "unknown"],
+          "description": "Native invocation shape: direct prefixed tool call, static call inside code/execute tool, generic wrapper (e.g. call_mcp_tool/mcp), eager mcp_ prefix, or native MCP event_msg."
+        },
+        "call_id": { "type": ["string", "null"] },
+        "status": {
+          "type": "string",
+          "enum": ["ok", "error", "denied", "timeout", "unmatched", "unknown"]
+        },
+        "ts": { "type": ["number", "null"] },
+        "duration_ms": { "type": ["number", "null"], "minimum": 0 },
+        "seq": { "type": ["integer", "null"], "minimum": 1 },
+        "turn_id": { "type": ["string", "null"] },
+        "session": { "type": "string" },
+        "runtime": { "type": "string" },
+        "evidence": { "$ref": "#/$defs/evidence" }
+      }
+    },
+    "summaryRow": {
+      "type": "object",
+      "required": ["server", "total", "ok_count", "error_count", "unknown_count"],
+      "properties": {
+        "server": { "type": "string" },
+        "tool": { "type": ["string", "null"], "description": "Null for server-level aggregates; tool name for server+tool rows." },
+        "level": { "type": "string", "enum": ["server", "tool"] },
+        "total": { "type": "integer", "minimum": 0 },
+        "ok_count": { "type": "integer", "minimum": 0 },
+        "error_count": { "type": "integer", "minimum": 0 },
+        "unknown_count": { "type": "integer", "minimum": 0 },
+        "invocation_modes": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "session_count": { "type": "integer", "minimum": 0 },
+        "runtimes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "last_ts": { "type": ["number", "null"] }
+      }
+    }
+  },
+  "additionalProperties": true
+}

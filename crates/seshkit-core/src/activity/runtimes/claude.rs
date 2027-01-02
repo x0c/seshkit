@@ -34,9 +34,26 @@ fn normalize_claude_user_text(raw: &str) -> Option<String> {
     Some(trimmed.to_owned())
 }
 
+fn tool_output_text(val: Option<&Value>) -> String {
+    let Some(val) = val else {
+        return String::new();
+    };
+    if let Some(s) = val.as_str() {
+        return s.to_owned();
+    }
+    if let Some(arr) = val.as_array() {
+        return arr
+            .iter()
+            .filter_map(|b| b["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    String::new()
+}
+
 fn claude_usage(msg: &Value, line: usize) -> Option<Usage> {
     let u = msg.get("usage");
-    non_empty_usage(
+    non_empty_usage_with_speed(
         model_name(msg.get("model")),
         u.and_then(|v| u64_opt(v.get("input_tokens"))),
         u.and_then(|v| u64_opt(v.get("output_tokens"))),
@@ -52,6 +69,7 @@ fn claude_usage(msg: &Value, line: usize) -> Option<Usage> {
                     .or_else(|| v.get("cache_write_tokens")),
             )
         }),
+        u.and_then(|v| label(&v["speed"]).map(str::to_owned)),
         line_evidence("native", line, "message.usage"),
     )
 }
@@ -71,14 +89,42 @@ pub(in crate::activity) fn read_claude(
         let Some(entry) = jsonl::parse(raw_line) else {
             continue;
         };
-        if !entry.is_object()
-            || entry["isMeta"].as_bool() == Some(true)
-            || entry["isSidechain"].as_bool() == Some(true)
-        {
+        if !entry.is_object() || entry["isSidechain"].as_bool() == Some(true) {
             continue;
         }
         let ts = parse_json_timestamp(entry.get("timestamp"));
         let message_id = label(&entry["message"]["id"]).map(str::to_owned);
+
+        // First-class compaction boundary events (`system` subtype compact_boundary / microcompact_boundary).
+        if entry["type"].as_str() == Some("system") {
+            let subtype = entry["subtype"].as_str().unwrap_or("");
+            if subtype == "compact_boundary" || subtype == "microcompact_boundary" {
+                let mut ev = ActivityEvent::base(
+                    0,
+                    "compaction",
+                    ts,
+                    line_evidence("native", line, "subtype"),
+                );
+                ev.text = label(&entry["content"])
+                    .or_else(|| label(&entry["compactMetadata"]["summary"]))
+                    .map(str::to_owned);
+                let mut meta = serde_json::Map::new();
+                meta.insert("subtype".into(), subtype.into());
+                if let Some(cm) = entry.get("compactMetadata") {
+                    meta.insert("compactMetadata".into(), cm.clone());
+                }
+                if let Some(mm) = entry.get("microcompactMetadata") {
+                    meta.insert("microcompactMetadata".into(), mm.clone());
+                }
+                ev.raw_input = Some(Value::Object(meta));
+                span.push_event(ev, false);
+                continue;
+            }
+        }
+
+        if entry["isMeta"].as_bool() == Some(true) {
+            continue;
+        }
 
         if let Some(err_text) = claude::system_error_text(&entry) {
             let code = entry["error"]["status"]
@@ -118,11 +164,16 @@ pub(in crate::activity) fn read_claude(
         }
 
         if let Some(text) = claude::queued_command_text(&entry) {
-            span.push_human_user(
+            let origin = classify_user_origin(text, entry["origin"]["kind"].as_str());
+            let mut media = MediaInfo::default();
+            media.merge_text_paths(text);
+            span.push_user_with_origin(
                 ts,
                 message_id,
                 text.to_owned(),
+                origin,
                 line_evidence("native", line, "attachment.prompt"),
+                media,
             );
             continue;
         }
@@ -130,12 +181,12 @@ pub(in crate::activity) fn read_claude(
         match entry["type"].as_str() {
             Some("user") => {
                 let origin_kind = entry["origin"]["kind"].as_str();
-                if matches!(origin_kind, Some(k) if k != "human") {
-                    continue;
-                }
                 let content = &entry["message"]["content"];
                 if let Some(s) = content.as_str() {
                     if is_claude_interrupt(s) {
+                        if matches!(origin_kind, Some(k) if k != "human") {
+                            continue;
+                        }
                         let msg = s.trim().to_owned();
                         let ev_err = EventError {
                             kind: "user_interrupt",
@@ -157,20 +208,39 @@ pub(in crate::activity) fn read_claude(
                             Some(ev_err),
                         );
                     } else if let Some(text) = normalize_claude_user_text(s) {
-                        span.push_human_user(
+                        let origin = classify_user_origin(&text, origin_kind);
+                        let mut media = MediaInfo::default();
+                        media.merge_text_paths(&text);
+                        span.push_user_with_origin(
                             ts,
                             message_id,
                             text,
+                            origin,
                             line_evidence("native", line, "message.content"),
+                            media,
+                        );
+                    } else if matches!(origin_kind, Some(k) if k != "human") {
+                        let origin = classify_user_origin(s, origin_kind);
+                        span.push_user_with_origin(
+                            ts,
+                            message_id,
+                            s.trim().to_owned(),
+                            origin,
+                            line_evidence("native", line, "message.content"),
+                            MediaInfo::default(),
                         );
                     }
                 } else if let Some(arr) = content.as_array() {
                     let mut text_parts = Vec::new();
+                    let mut media = MediaInfo::default();
                     for block in arr {
                         match block["type"].as_str() {
                             Some("text") => {
                                 if let Some(t) = block["text"].as_str() {
                                     if is_claude_interrupt(t) {
+                                        if matches!(origin_kind, Some(k) if k != "human") {
+                                            continue;
+                                        }
                                         let msg = t.trim().to_owned();
                                         let ev_err = EventError {
                                             kind: "user_interrupt",
@@ -204,13 +274,24 @@ pub(in crate::activity) fn read_claude(
                                     }
                                 }
                             }
+                            Some("image") => {
+                                let mime = label(&block["source"]["media_type"]).unwrap_or("image");
+                                media.add_type(mime);
+                            }
+                            Some("document") => {
+                                let mime =
+                                    label(&block["source"]["media_type"]).unwrap_or("document");
+                                media.add_type(mime);
+                            }
                             Some("tool_result") => {
                                 let call_id = label(&block["tool_use_id"]).map(str::to_owned);
-                                let result =
-                                    block["is_error"].as_bool().map(|is_err| ToolResultOutcome {
-                                        status: if is_err { "error" } else { "ok" },
-                                        evidence: line_evidence("native", line, "is_error"),
-                                    });
+                                let is_err = block["is_error"].as_bool();
+                                let result = is_err.map(|e| ToolResultOutcome {
+                                    status: if e { "error" } else { "ok" },
+                                    evidence: line_evidence("native", line, "is_error"),
+                                });
+                                let out_val = block.get("content").cloned();
+                                let out_text = tool_output_text(out_val.as_ref());
                                 let mut ev = ActivityEvent::base(
                                     0,
                                     "tool_result",
@@ -218,22 +299,34 @@ pub(in crate::activity) fn read_claude(
                                     line_evidence("native", line, "message.content"),
                                 );
                                 ev.message_id = message_id.clone();
-                                ev.call_id = call_id;
-                                ev.raw_output = block.get("content").cloned();
+                                ev.call_id = call_id.clone();
+                                ev.raw_output = out_val;
                                 ev.result = result;
+                                if is_err == Some(true) && is_permission_denial_text(&out_text) {
+                                    ev.interaction = Some(Interaction {
+                                        purpose: "permission",
+                                        resolution: "denied",
+                                        request_id: call_id,
+                                        evidence: line_evidence("native", line, "message.content"),
+                                    });
+                                }
                                 span.push_event(ev, false);
                             }
                             _ => {}
                         }
                     }
-                    if !text_parts.is_empty() {
+                    if !text_parts.is_empty() || media.count > 0 {
                         let joined = text_parts.join("\n");
-                        if let Some(text) = normalize_claude_user_text(&joined) {
-                            span.push_human_user(
+                        let text = normalize_claude_user_text(&joined).unwrap_or_default();
+                        if !text.is_empty() || media.count > 0 {
+                            let origin = classify_user_origin(&text, origin_kind);
+                            span.push_user_with_origin(
                                 ts,
                                 message_id,
                                 text,
+                                origin,
                                 line_evidence("native", line, "message.content"),
+                                media,
                             );
                         }
                     }
@@ -246,6 +339,11 @@ pub(in crate::activity) fn read_claude(
                 }
                 let is_api_err = entry["isApiErrorMessage"].as_bool() == Some(true);
                 let stop_reason = label(&msg["stop_reason"]).map(str::to_owned);
+                let ev_model = model_name(msg.get("model"));
+                let ev_effort = label(&msg["effort"])
+                    .or_else(|| label(&entry["effort"]))
+                    .or_else(|| label(&entry["reasoning_effort"]))
+                    .map(str::to_owned);
                 let mut pending_usage = if is_api_err {
                     None
                 } else {
@@ -264,6 +362,8 @@ pub(in crate::activity) fn read_claude(
                         line_evidence("native", line, "message.content"),
                     );
                     ev.message_id = message_id.clone();
+                    ev.model = ev_model.clone();
+                    ev.reasoning_effort = ev_effort.clone();
                     ev.text = Some(s.to_owned());
                     ev.usage = pending_usage.take();
                     emitted_indices.push(span.push_event(ev, false));
@@ -281,6 +381,8 @@ pub(in crate::activity) fn read_claude(
                                         line_evidence("native", line, "message.content"),
                                     );
                                     ev.message_id = message_id.clone();
+                                    ev.model = ev_model.clone();
+                                    ev.reasoning_effort = ev_effort.clone();
                                     ev.text = Some(t.to_owned());
                                     ev.usage = pending_usage.take();
                                     emitted_indices.push(span.push_event(ev, false));
@@ -296,6 +398,8 @@ pub(in crate::activity) fn read_claude(
                                         line_evidence("native", line, "message.content"),
                                     );
                                     ev.message_id = message_id.clone();
+                                    ev.model = ev_model.clone();
+                                    ev.reasoning_effort = ev_effort.clone();
                                     ev.text = Some(t.to_owned());
                                     ev.usage = pending_usage.take();
                                     emitted_indices.push(span.push_event(ev, false));
@@ -312,6 +416,8 @@ pub(in crate::activity) fn read_claude(
                                     line_evidence("native", line, "message.content"),
                                 );
                                 ev.message_id = message_id.clone();
+                                ev.model = ev_model.clone();
+                                ev.reasoning_effort = ev_effort.clone();
                                 ev.name = Some(name);
                                 ev.call_id = call_id;
                                 ev.raw_input = decode_tool_input(block.get("input"));
@@ -354,6 +460,8 @@ pub(in crate::activity) fn read_claude(
                             line_evidence("native", line, "isApiErrorMessage"),
                         );
                         ev.message_id = message_id;
+                        ev.model = ev_model;
+                        ev.reasoning_effort = ev_effort;
                         ev.text = Some(err_msg.clone());
                         ev.stop_reason = stop_reason.clone();
                         ev.error = Some(ev_err);
@@ -447,7 +555,3 @@ pub(in crate::activity) fn read_claude(
     let (events, turns) = span.finish();
     Ok(finish_snapshot("claude", id, hash, events, turns))
 }
-
-// ---------------------------------------------------------------------------
-// Pi
-// ---------------------------------------------------------------------------

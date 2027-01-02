@@ -1,0 +1,356 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/x0c/seshkit/schemas/eval-summary.v1.json",
+  "title": "SeshKit Evaluation Telemetry Summary (seshkit.eval-summary/v1)",
+  "description": "Read-only single-session or multi-session evaluation telemetry projection combining context/KV-cache space, tool-output bloat, file footprint, concurrent write collisions, deterministic trajectory health diagnostics, tail integrity, adjacent intervention windows, and subagent tree rollups. Pure descriptive evidence: no subjective scoring, LLM-judge fields, or pricing tables; missing stays null.",
+  "type": "object",
+  "required": ["schema", "state", "scope", "coverage"],
+  "properties": {
+    "schema": { "const": "seshkit.eval-summary/v1" },
+    "state": {
+      "type": "string",
+      "enum": ["available", "empty", "unavailable", "unsupported"]
+    },
+    "scope": {
+      "type": "string",
+      "enum": ["session", "batch"]
+    },
+    "coverage": {
+      "type": "string",
+      "enum": ["complete", "partial", "unknown", "not_recorded", "unsupported"]
+    },
+    "session_ref": { "type": ["string", "null"] },
+    "runtime": { "type": "string" },
+    "window": {
+      "type": "object",
+      "properties": {
+        "since": { "type": ["number", "null"] },
+        "until": { "type": ["number", "null"] },
+        "since_display": { "type": ["string", "null"] },
+        "until_display": { "type": ["string", "null"] }
+      }
+    },
+    "filters": {
+      "type": "object",
+      "properties": {
+        "runtime": { "type": ["string", "null"] },
+        "cwd": { "type": ["string", "null"] },
+        "root": { "type": ["string", "null"] },
+        "include_ignored": { "type": "boolean" },
+        "include_subagents": { "type": "boolean" }
+      }
+    },
+    "redaction": {
+      "type": "object",
+      "properties": {
+        "redact_secrets": { "type": "boolean" },
+        "redact_pii": { "type": "boolean" },
+        "redact_home": { "type": "boolean" },
+        "metadata_only": { "type": "boolean" }
+      }
+    },
+    "config_fingerprint": { "$ref": "activity.v1.json#/$defs/session_config_fingerprint" },
+    "temporal_breakdown": { "$ref": "performance.v1.json#/$defs/temporalBreakdown" },
+    "context_space": { "$ref": "#/$defs/contextSpace" },
+    "tool_output_bloat": {
+      "type": "array",
+      "items": { "$ref": "tools.v1.json#/$defs/bloatOutputRow" }
+    },
+    "file_footprint": { "$ref": "tools.v1.json#/$defs/fileFootprint" },
+    "trajectory_health": { "$ref": "#/$defs/trajectoryHealth" },
+    "tail_integrity": { "$ref": "#/$defs/tailIntegrity" },
+    "intervention_summary": { "$ref": "#/$defs/interventionSummary" },
+    "relation_tree": { "$ref": "session-relations.v1.json#/$defs/relationTree" },
+    "tree_rollup": { "$ref": "session-relations.v1.json#/$defs/treeRollup" },
+    "collisions": { "$ref": "#/$defs/collisionReport" },
+    "sessions": {
+      "type": "array",
+      "description": "Present when scope is batch.",
+      "items": { "$ref": "#/$defs/sessionEvalEntry" }
+    },
+    "totals": {
+      "$ref": "#/$defs/batchTotals",
+      "description": "Present when scope is batch."
+    },
+    "load_errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "runtime", "error"],
+        "properties": {
+          "id": { "type": "string" },
+          "runtime": { "type": "string" },
+          "error": { "type": "string" }
+        }
+      }
+    },
+    "scan_errors": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "contextStepPoint": {
+      "type": "object",
+      "required": ["index", "input_total"],
+      "properties": {
+        "index": { "type": "integer", "minimum": 0 },
+        "seq": { "type": ["integer", "null"], "minimum": 1 },
+        "ts": { "type": ["number", "null"] },
+        "model": { "type": ["string", "null"] },
+        "input_total": { "type": ["integer", "null"], "minimum": 0 },
+        "input_uncached": { "type": ["integer", "null"], "minimum": 0 },
+        "cache_read": { "type": ["integer", "null"], "minimum": 0 },
+        "cache_write": { "type": ["integer", "null"], "minimum": 0 },
+        "output_total": { "type": ["integer", "null"], "minimum": 0 },
+        "reasoning": { "type": ["integer", "null"], "minimum": 0 },
+        "cache_hit_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "cache_write_ratio": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "context_utilization": { "type": ["number", "null"], "minimum": 0 }
+      }
+    },
+    "cacheDropEvent": {
+      "type": "object",
+      "required": ["prev_index", "cur_index", "prev_cache_hit_rate", "cur_cache_hit_rate", "associated_compaction"],
+      "properties": {
+        "prev_index": { "type": "integer", "minimum": 0 },
+        "cur_index": { "type": "integer", "minimum": 0 },
+        "ts": { "type": ["number", "null"] },
+        "prev_cache_hit_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "cur_cache_hit_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "drop_magnitude": { "type": "number", "minimum": 0, "maximum": 1 },
+        "cur_input_total": { "type": "integer", "minimum": 0 },
+        "associated_compaction": { "type": "boolean" }
+      }
+    },
+    "contextSpace": {
+      "type": "object",
+      "required": ["step_points", "cache_drop_events", "compaction_count"],
+      "properties": {
+        "model_context_window": { "type": ["integer", "null"], "minimum": 0 },
+        "step_points": { "type": "array", "items": { "$ref": "#/$defs/contextStepPoint" } },
+        "peak_input_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "peak_context_utilization": { "type": ["number", "null"], "minimum": 0 },
+        "mean_cache_hit_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "reasoning_output_ratio": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "cache_drop_events": { "type": "array", "items": { "$ref": "#/$defs/cacheDropEvent" } },
+        "compaction_count": { "type": "integer", "minimum": 0 },
+        "pre_compaction_peak_utilization": { "type": ["number", "null"], "minimum": 0 },
+        "post_compaction_token_reduction_ratio": { "type": ["number", "null"] }
+      }
+    },
+    "phaseMetrics": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0 },
+        "ratio": { "type": ["number", "null"], "minimum": 0, "maximum": 1 }
+      }
+    },
+    "verbosityMetrics": {
+      "type": "object",
+      "required": ["assistant_turns"],
+      "properties": {
+        "assistant_turns": { "type": "integer", "minimum": 0 },
+        "total_assistant_chars": { "type": ["integer", "null"], "minimum": 0 },
+        "median_assistant_chars": { "type": ["number", "null"], "minimum": 0 },
+        "total_thinking_chars": { "type": ["integer", "null"], "minimum": 0 },
+        "thinking_to_visible_ratio": { "type": ["number", "null"], "minimum": 0 },
+        "text_only_assistant_turns": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "trajectoryHealth": {
+      "type": "object",
+      "required": [
+        "max_identical_tool_streak",
+        "identical_repeat_calls",
+        "max_consecutive_tool_errors",
+        "error_recovery_chains",
+        "post_verification_edits",
+        "verification_omission",
+        "backtracking_count"
+      ],
+      "properties": {
+        "max_identical_tool_streak": { "type": "integer", "minimum": 0 },
+        "identical_repeat_calls": { "type": "integer", "minimum": 0 },
+        "max_consecutive_tool_errors": { "type": "integer", "minimum": 0 },
+        "error_recovery_chains": { "type": "integer", "minimum": 0 },
+        "median_recovery_calls": { "type": ["number", "null"], "minimum": 0 },
+        "phase_breakdown": {
+          "type": "object",
+          "properties": {
+            "explore": { "$ref": "#/$defs/phaseMetrics" },
+            "implement": { "$ref": "#/$defs/phaseMetrics" },
+            "verify": { "$ref": "#/$defs/phaseMetrics" },
+            "other": { "$ref": "#/$defs/phaseMetrics" }
+          }
+        },
+        "post_verification_edits": { "type": "integer", "minimum": 0 },
+        "verification_omission": { "type": "boolean" },
+        "backtracking_count": { "type": "integer", "minimum": 0 },
+        "anti_patterns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["stuck_in_loop", "consecutive_tool_errors", "post_verification_edits", "verification_omission", "backtracking"]
+          }
+        },
+        "verbosity_metrics": { "$ref": "#/$defs/verbosityMetrics" }
+      }
+    },
+    "openToolCall": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "call_id": { "type": ["string", "null"] },
+        "name": { "type": "string" },
+        "seq": { "type": ["integer", "null"], "minimum": 1 },
+        "ts": { "type": ["number", "null"] }
+      }
+    },
+    "unrecoveredError": {
+      "type": "object",
+      "required": ["message"],
+      "properties": {
+        "kind": { "type": ["string", "null"] },
+        "call_id": { "type": ["string", "null"] },
+        "seq": { "type": ["integer", "null"], "minimum": 1 },
+        "ts": { "type": ["number", "null"] },
+        "message": { "type": "string" }
+      }
+    },
+    "tailIntegrity": {
+      "type": "object",
+      "required": ["open_tool_calls", "unrecovered_errors", "verification_evidence_level"],
+      "properties": {
+        "open_tool_calls": { "type": "array", "items": { "$ref": "#/$defs/openToolCall" } },
+        "unrecovered_errors": { "type": "array", "items": { "$ref": "#/$defs/unrecoveredError" } },
+        "verification_evidence_level": {
+          "type": "string",
+          "enum": ["none", "edits_only", "command_run", "passing_after_last_edit", "visual_or_ui_check", "unknown"]
+        },
+        "evidence_ladder": {
+          "type": "object",
+          "properties": {
+            "has_edits": { "type": "boolean" },
+            "has_command_verification": { "type": "boolean" },
+            "has_passing_verification_after_last_edit": { "type": "boolean" },
+            "has_visual_or_ui_check": { "type": "boolean" },
+            "terminal_status": { "type": ["string", "null"] },
+            "terminal_error_kind": { "type": ["string", "null"] }
+          }
+        },
+        "last_substantive_human_turn": {
+          "type": ["object", "null"],
+          "properties": {
+            "seq": { "type": ["integer", "null"], "minimum": 1 },
+            "ts": { "type": ["number", "null"] },
+            "turn_id": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "interventionWindow": {
+      "type": "object",
+      "required": ["turn_index", "pre", "post"],
+      "properties": {
+        "turn_index": { "type": "integer", "minimum": 2 },
+        "turn_seq": { "type": ["integer", "null"], "minimum": 1 },
+        "turn_id": { "type": ["string", "null"] },
+        "ts": { "type": ["number", "null"] },
+        "media_count": { "type": ["integer", "null"], "minimum": 0 },
+        "pre": {
+          "type": "object",
+          "properties": {
+            "elapsed_since_start_ms": { "type": ["number", "null"], "minimum": 0 },
+            "elapsed_since_prev_turn_ms": { "type": ["number", "null"], "minimum": 0 },
+            "tool_calls_before": { "type": "integer", "minimum": 0 },
+            "edited_files_before": { "type": "boolean" },
+            "edited_file_count_before": { "type": "integer", "minimum": 0 },
+            "errors_before": { "type": "integer", "minimum": 0 },
+            "tokens_before": { "type": ["integer", "null"], "minimum": 0 }
+          }
+        },
+        "post": {
+          "type": "object",
+          "properties": {
+            "time_to_first_action_ms": { "type": ["number", "null"], "minimum": 0 },
+            "edited_files_after": { "type": "boolean" },
+            "tool_calls_after": { "type": "integer", "minimum": 0 },
+            "recovered_previous_error": { "type": "boolean" },
+            "further_human_interventions_remaining": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "interventionSummary": {
+      "type": "object",
+      "required": ["raw_user_turns", "clean_human_turns", "media_attached_human_turns", "windows"],
+      "properties": {
+        "raw_user_turns": { "type": "integer", "minimum": 0 },
+        "clean_human_turns": { "type": "integer", "minimum": 0 },
+        "media_attached_human_turns": { "type": "integer", "minimum": 0 },
+        "windows": { "type": "array", "items": { "$ref": "#/$defs/interventionWindow" } }
+      }
+    },
+    "collisionEntry": {
+      "type": "object",
+      "required": ["path", "sessions", "first_ts", "last_ts", "span_secs", "write_count"],
+      "properties": {
+        "path": { "type": "string" },
+        "sessions": { "type": "array", "items": { "type": "string" } },
+        "first_ts": { "type": "number" },
+        "last_ts": { "type": "number" },
+        "span_secs": { "type": "number", "minimum": 0 },
+        "write_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "collisionReport": {
+      "type": "object",
+      "required": ["window_secs", "collision_count", "affected_files", "affected_sessions", "collisions"],
+      "properties": {
+        "window_secs": { "type": "number", "minimum": 0 },
+        "collision_count": { "type": "integer", "minimum": 0 },
+        "affected_files": { "type": "integer", "minimum": 0 },
+        "affected_sessions": { "type": "integer", "minimum": 0 },
+        "collisions": { "type": "array", "items": { "$ref": "#/$defs/collisionEntry" } }
+      }
+    },
+    "sessionEvalEntry": {
+      "type": "object",
+      "required": ["runtime", "id"],
+      "properties": {
+        "runtime": { "type": "string" },
+        "id": { "type": "string" },
+        "cwd": { "type": ["string", "null"] },
+        "model": { "type": ["string", "null"] },
+        "loop_count": { "type": ["integer", "null"], "minimum": 0 },
+        "terminal_status": { "type": ["string", "null"] },
+        "terminal_error_kind": { "type": ["string", "null"] },
+        "temporal_breakdown": { "$ref": "performance.v1.json#/$defs/temporalBreakdown" },
+        "context_space": { "$ref": "#/$defs/contextSpace" },
+        "trajectory_health": { "$ref": "#/$defs/trajectoryHealth" },
+        "tail_integrity": { "$ref": "#/$defs/tailIntegrity" },
+        "intervention_summary": { "$ref": "#/$defs/interventionSummary" },
+        "tree_rollup": { "$ref": "session-relations.v1.json#/$defs/treeRollup" }
+      }
+    },
+    "batchTotals": {
+      "type": "object",
+      "required": ["session_count", "by_runtime", "by_model", "by_terminal_status", "by_error_kind", "total_collisions"],
+      "properties": {
+        "session_count": { "type": "integer", "minimum": 0 },
+        "by_runtime": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "by_model": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "by_terminal_status": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "by_error_kind": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "median_loops": { "type": ["number", "null"], "minimum": 0 },
+        "p90_loops": { "type": ["number", "null"], "minimum": 0 },
+        "verification_omission_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "mean_cache_hit_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "total_collisions": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "additionalProperties": true
+}

@@ -11,9 +11,9 @@ use rusqlite::{types::ValueRef, Connection};
 use serde_json::Value;
 
 use super::{
-    classify_error_kind, finish_snapshot, label, line_evidence, read_committed_jsonl, unreadable,
-    ActivityEvent, ActivitySnapshot, EventError, Evidence, Interaction, NativeError, Outcome,
-    ToolResultOutcome, Turn, Usage,
+    classify_error_kind, classify_user_origin, finish_snapshot, is_permission_denial_text, label,
+    line_evidence, read_committed_jsonl, unreadable, ActivityEvent, ActivitySnapshot, EventError,
+    Evidence, Interaction, MediaInfo, NativeError, Outcome, ToolResultOutcome, Turn, Usage,
 };
 use crate::parsers::parse_json_timestamp;
 use crate::ApiError;
@@ -70,11 +70,32 @@ fn non_empty_usage(
     cache_write_tokens: Option<u64>,
     evidence: Evidence,
 ) -> Option<Usage> {
+    non_empty_usage_with_speed(
+        model,
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        None,
+        evidence,
+    )
+}
+
+fn non_empty_usage_with_speed(
+    model: Option<String>,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    cache_read_tokens: Option<u64>,
+    cache_write_tokens: Option<u64>,
+    speed: Option<String>,
+    evidence: Evidence,
+) -> Option<Usage> {
     if model.is_none()
         && input_tokens.is_none()
         && output_tokens.is_none()
         && cache_read_tokens.is_none()
         && cache_write_tokens.is_none()
+        && speed.is_none()
     {
         return None;
     }
@@ -84,6 +105,7 @@ fn non_empty_usage(
         output_tokens,
         cache_read_tokens,
         cache_write_tokens,
+        speed,
         evidence,
     })
 }
@@ -190,6 +212,10 @@ impl SpanActivity {
                     stop_reason: None,
                     error: None,
                 },
+                model: None,
+                reasoning_effort: None,
+                output_chars: None,
+                thinking_chars: None,
             });
             self.current = Some(OpenTurn {
                 turn_index: idx,
@@ -207,21 +233,43 @@ impl SpanActivity {
         text: String,
         evidence: Evidence,
     ) {
-        if text.trim().is_empty() {
+        let origin = classify_user_origin(&text, None);
+        let mut media = MediaInfo::default();
+        media.merge_text_paths(&text);
+        self.push_user_with_origin(ts, message_id, text, origin, evidence, media);
+    }
+
+    fn push_user_with_origin(
+        &mut self,
+        ts: Option<f64>,
+        message_id: Option<String>,
+        text: String,
+        origin: &'static str,
+        evidence: Evidence,
+        mut media: MediaInfo,
+    ) {
+        if text.trim().is_empty() && media.count == 0 {
             return;
         }
-        if self.current.is_some() {
+        media.merge_text_paths(&text);
+        let is_human_start = origin == "human";
+        if is_human_start && self.current.is_some() {
             self.close_superseded_turn();
         }
         let seq = self.events.len() + 1;
         let mut ev = ActivityEvent::base(seq, "user_message", ts, evidence.clone());
         ev.message_id = message_id;
-        ev.origin = Some("human");
-        ev.text = Some(text);
+        ev.origin = Some(origin);
+        if !text.trim().is_empty() {
+            ev.text = Some(text);
+        }
+        media.apply_to(&mut ev);
         self.events.push(ev);
         let turn_idx = {
-            let open = self.ensure_open_turn(seq, evidence, true);
-            open.has_user = true;
+            let open = self.ensure_open_turn(seq, evidence, is_human_start);
+            if is_human_start {
+                open.has_user = true;
+            }
             open.turn_index
         };
         self.turns[turn_idx].end_seq = seq;
@@ -239,11 +287,36 @@ impl SpanActivity {
                 evidence: ev_evidence.clone(),
             });
         }
+        if matches!(ev.kind, "tool_call" | "tool_result") && ev.media_count.is_none() {
+            let mut media = MediaInfo::default();
+            if let Some(ref v) = ev.raw_input {
+                media.merge_value_paths(v);
+            }
+            if let Some(ref v) = ev.raw_output {
+                media.merge_value_paths(v);
+            }
+            media.apply_to(&mut ev);
+        }
         let kind = ev.kind;
         let has_error = ev.error.is_some();
         let call_id = ev.call_id.clone();
         let stop_reason = ev.stop_reason.clone();
         let result_status = ev.result.as_ref().map(|r| r.status);
+        let ev_model = ev
+            .model
+            .clone()
+            .or_else(|| ev.usage.as_ref().and_then(|u| u.model.clone()));
+        let ev_effort = ev.reasoning_effort.clone();
+        if let Some(ref txt) = ev.text {
+            let chars = txt.chars().count();
+            if ev.kind == "assistant_message" && ev.output_chars.is_none() {
+                ev.output_chars = Some(chars);
+            } else if ev.kind == "thinking" && ev.thinking_chars.is_none() {
+                ev.thinking_chars = Some(chars);
+            }
+        }
+        let ev_output_chars = ev.output_chars;
+        let ev_thinking_chars = ev.thinking_chars;
         let has_nonempty_output = ev
             .raw_output
             .as_ref()
@@ -306,6 +379,20 @@ impl SpanActivity {
                 }
                 (open.turn_index, q_resolved)
             };
+        if let Some(m) = ev_model {
+            self.turns[turn_idx].model = Some(m);
+        }
+        if let Some(eff) = ev_effort {
+            self.turns[turn_idx].reasoning_effort = Some(eff);
+        }
+        if let Some(c) = ev_output_chars {
+            self.turns[turn_idx].output_chars =
+                Some(self.turns[turn_idx].output_chars.unwrap_or(0) + c);
+        }
+        if let Some(c) = ev_thinking_chars {
+            self.turns[turn_idx].thinking_chars =
+                Some(self.turns[turn_idx].thinking_chars.unwrap_or(0) + c);
+        }
         if let Some(q_idx) = resolved_question {
             let answered = match result_status {
                 Some("ok") => true,

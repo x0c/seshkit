@@ -1,48 +1,76 @@
 use super::*;
 use crate::parsers::cursor;
 
-fn cursor_user_text(data: &Value) -> Option<String> {
+fn cursor_user_text_and_media(data: &Value) -> (Option<String>, MediaInfo) {
+    let mut media = MediaInfo::default();
     if data["role"].as_str() != Some("user") {
-        return None;
+        return (None, media);
     }
-    let content = data.get("content")?;
+    let Some(content) = data.get("content") else {
+        return (None, media);
+    };
     let raw = if let Some(s) = content.as_str() {
         s.to_owned()
-    } else {
-        content
-            .as_array()?
-            .iter()
-            .filter_map(|item| {
-                item.as_str().or_else(|| {
-                    let part = item.as_object()?;
-                    match part.get("type") {
-                        None | Some(Value::Null) => part.get("text")?.as_str(),
-                        Some(kind) if kind.as_str() == Some("text") => part.get("text")?.as_str(),
-                        _ => None,
+    } else if let Some(arr) = content.as_array() {
+        let mut parts = Vec::new();
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                if !s.is_empty() {
+                    parts.push(s);
+                }
+            } else if let Some(part) = item.as_object() {
+                match part.get("type").and_then(Value::as_str) {
+                    None | Some("text") => {
+                        if let Some(t) = part.get("text").and_then(Value::as_str) {
+                            if !t.is_empty() {
+                                parts.push(t);
+                            }
+                        }
                     }
-                })
-            })
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n")
+                    Some("image") => {
+                        let mime = part
+                            .get("mimeType")
+                            .or_else(|| part.get("media_type"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("image");
+                        media.add_type(mime);
+                    }
+                    Some("file") => {
+                        let mime = part
+                            .get("mimeType")
+                            .or_else(|| part.get("mediaType"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("file");
+                        media.add_type(mime);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        parts.join("\n")
+    } else {
+        return (None, media);
     };
     if raw
         .trim_start()
         .starts_with("[Previous conversation summary]:")
     {
-        return None;
+        return (None, media);
     }
     let extracted = if let Some((_, suffix)) = raw.split_once("<user_query>") {
-        let (query, _) = suffix.split_once("</user_query>")?;
+        let Some((query, _)) = suffix.split_once("</user_query>") else {
+            return (None, media);
+        };
         query
     } else {
         if raw.chars().take(80).any(|ch| ch == '<') {
-            return None;
+            return (None, media);
         }
         &raw
     };
     let trimmed = extracted.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    let text = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+    (text, media)
 }
 
 fn push_cursor_result(
@@ -106,8 +134,18 @@ fn cursor_store_snapshot(
         let rec = format!("rowid:{rowid}");
         match data["role"].as_str() {
             Some("user") => {
-                if let Some(text) = cursor_user_text(&data) {
-                    span.push_human_user(None, None, text, rec_evidence("native", rec, "content"));
+                let (text_opt, media) = cursor_user_text_and_media(&data);
+                if text_opt.is_some() || media.count > 0 {
+                    let text = text_opt.unwrap_or_default();
+                    let origin = classify_user_origin(&text, None);
+                    span.push_user_with_origin(
+                        None,
+                        None,
+                        text,
+                        origin,
+                        rec_evidence("native", rec, "content"),
+                        media,
+                    );
                 }
             }
             Some("assistant") => {

@@ -48,21 +48,88 @@ fn oc_family(conn: &Connection, id: &str) -> Result<OcFamily, ApiError> {
     )))
 }
 
-fn oc_usage(data: &Value, record: &str) -> Option<Usage> {
-    let tokens = data.get("tokens");
-    let model = model_name(
+fn oc_model(data: &Value) -> Option<String> {
+    model_name(
         data.get("modelID")
             .or_else(|| data["model"].get("modelID"))
+            .or_else(|| data["model"].get("id"))
             .or_else(|| data.get("model")),
-    );
+    )
+}
+
+fn oc_effort(data: &Value) -> Option<String> {
+    label(&data["effort"])
+        .or_else(|| label(&data["reasoningEffort"]))
+        .or_else(|| label(&data["variant"]))
+        .map(str::to_owned)
+}
+
+fn oc_usage(data: &Value, record: &str) -> Option<Usage> {
+    let tokens = data.get("tokens");
     non_empty_usage(
-        model,
+        oc_model(data),
         tokens.and_then(|t| u64_opt(t.get("input"))),
         tokens.and_then(|t| u64_opt(t.get("output"))),
         tokens.and_then(|t| u64_opt(t["cache"].get("read").or_else(|| t.get("cacheRead")))),
         tokens.and_then(|t| u64_opt(t["cache"].get("write").or_else(|| t.get("cacheWrite")))),
         rec_evidence("native", record.to_owned(), "tokens"),
     )
+}
+
+fn oc_permission_resolution(val: &Value) -> &'static str {
+    let raw = label(&val["response"])
+        .or_else(|| label(&val["decision"]))
+        .or_else(|| label(&val["status"]))
+        .or_else(|| val.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match raw.as_str() {
+        "allow" | "once" | "always" | "approved" | "accept" | "accepted" => "approved",
+        "reject" | "rejected" | "deny" | "denied" => "denied",
+        "dismissed" | "cancel" | "canceled" | "cancelled" => "dismissed",
+        _ => "pending",
+    }
+}
+
+fn oc_media_from_parts(parts: &[Value]) -> MediaInfo {
+    let mut media = MediaInfo::default();
+    for part in parts {
+        match part["type"].as_str() {
+            Some("file" | "image") => {
+                let mime = label(&part["mime"])
+                    .or_else(|| label(&part["mediaType"]))
+                    .or_else(|| {
+                        part["type"]
+                            .as_str()
+                            .filter(|t| *t == "image" || *t == "file")
+                    })
+                    .unwrap_or("file");
+                media.add_type(mime);
+            }
+            _ => {}
+        }
+    }
+    media
+}
+
+fn oc_output_text(val: Option<&Value>) -> String {
+    let Some(val) = val else {
+        return String::new();
+    };
+    if let Some(s) = val.as_str() {
+        return s.to_owned();
+    }
+    if let Some(arr) = val.as_array() {
+        return arr
+            .iter()
+            .filter_map(|v| v["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    if let Some(s) = val["message"].as_str() {
+        return s.to_owned();
+    }
+    String::new()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -74,6 +141,8 @@ fn oc_emit_part(
     part_id: &str,
     family: OcFamily,
     ts: Option<f64>,
+    ev_model: Option<&str>,
+    ev_effort: Option<&str>,
     pending_usage: &mut Option<Usage>,
     emitted: &mut Vec<usize>,
 ) -> bool {
@@ -89,11 +158,16 @@ fn oc_emit_part(
         Some("text") => {
             if let Some(text) = label(&part["text"]) {
                 if role == "user" {
-                    span.push_human_user(
+                    let origin = classify_user_origin(text, None);
+                    let mut media = MediaInfo::default();
+                    media.merge_text_paths(text);
+                    span.push_user_with_origin(
                         ts,
                         Some(msg_id.to_owned()),
                         text.to_owned(),
+                        origin,
                         rec_evidence("native", rec, "text"),
+                        media,
                     );
                 } else if role == "assistant" {
                     let mut ev = ActivityEvent::base(
@@ -103,6 +177,8 @@ fn oc_emit_part(
                         rec_evidence("native", rec, "text"),
                     );
                     ev.message_id = Some(msg_id.to_owned());
+                    ev.model = ev_model.map(str::to_owned);
+                    ev.reasoning_effort = ev_effort.map(str::to_owned);
                     ev.text = Some(text.to_owned());
                     ev.usage = pending_usage.take();
                     emitted.push(span.push_event(ev, false));
@@ -110,15 +186,66 @@ fn oc_emit_part(
                 }
             }
         }
-        Some("reasoning" | "thinking" | "compaction") => {
+        Some("reasoning" | "thinking") => {
             if let Some(text) = label(&part["text"]).or_else(|| label(&part["state"]["summary"])) {
                 let mut ev =
                     ActivityEvent::base(0, "thinking", ts, rec_evidence("native", rec, "text"));
                 ev.message_id = Some(msg_id.to_owned());
+                ev.model = ev_model.map(str::to_owned);
+                ev.reasoning_effort = ev_effort.map(str::to_owned);
                 ev.text = Some(text.to_owned());
                 ev.usage = pending_usage.take();
                 emitted.push(span.push_event(ev, false));
             }
+        }
+        Some("compaction") => {
+            let text = label(&part["text"])
+                .or_else(|| label(&part["state"]["summary"]))
+                .or_else(|| label(&part["summary"]))
+                .map(str::to_owned);
+            let mut meta = serde_json::Map::new();
+            for key in ["auto", "overflow", "tokens", "preTokens", "postTokens"] {
+                if let Some(v) = part.get(key) {
+                    meta.insert(key.into(), v.clone());
+                }
+            }
+            if text.is_some() || !meta.is_empty() {
+                let mut ev = ActivityEvent::base(
+                    0,
+                    "compaction",
+                    ts,
+                    rec_evidence("native", rec.clone(), "compaction"),
+                );
+                ev.message_id = Some(msg_id.to_owned());
+                ev.model = ev_model.map(str::to_owned);
+                ev.reasoning_effort = ev_effort.map(str::to_owned);
+                ev.text = text;
+                ev.usage = pending_usage.take();
+                if !meta.is_empty() {
+                    ev.raw_input = Some(Value::Object(meta));
+                }
+                emitted.push(span.push_event(ev, false));
+            }
+        }
+        Some("permission") => {
+            let mut ev = ActivityEvent::base(
+                0,
+                "tool_result",
+                ts,
+                rec_evidence("native", rec.clone(), "permission"),
+            );
+            ev.message_id = Some(msg_id.to_owned());
+            ev.model = ev_model.map(str::to_owned);
+            ev.reasoning_effort = ev_effort.map(str::to_owned);
+            ev.interaction = Some(Interaction {
+                purpose: "permission",
+                resolution: oc_permission_resolution(part),
+                request_id: label(&part["id"])
+                    .or_else(|| label(&part["callID"]))
+                    .map(str::to_owned),
+                evidence: rec_evidence("native", rec, "permission"),
+            });
+            emitted.push(span.push_event(ev, false));
         }
         Some("tool") => {
             let state = &part["state"];
@@ -147,6 +274,8 @@ fn oc_emit_part(
                 rec_evidence("native", rec.clone(), "state.input"),
             );
             call_ev.message_id = Some(msg_id.to_owned());
+            call_ev.model = ev_model.map(str::to_owned);
+            call_ev.reasoning_effort = ev_effort.map(str::to_owned);
             call_ev.name = Some(name.clone());
             call_ev.call_id = call_id.clone();
             call_ev.raw_input = decode_tool_input(state.get("input"));
@@ -155,6 +284,7 @@ fn oc_emit_part(
 
             if let Some(status @ ("completed" | "error")) = state["status"].as_str() {
                 let failed = status == "error";
+                let out_val = state.get(if failed { "error" } else { ok_key }).cloned();
                 let mut res_ev = ActivityEvent::base(
                     0,
                     "tool_result",
@@ -162,13 +292,33 @@ fn oc_emit_part(
                     rec_evidence("native", rec.clone(), "state.status"),
                 );
                 res_ev.message_id = Some(msg_id.to_owned());
+                res_ev.model = ev_model.map(str::to_owned);
+                res_ev.reasoning_effort = ev_effort.map(str::to_owned);
                 res_ev.name = Some(name);
-                res_ev.call_id = call_id;
-                res_ev.raw_output = state.get(if failed { "error" } else { ok_key }).cloned();
+                res_ev.call_id = call_id.clone();
+                res_ev.raw_output = out_val.clone();
                 res_ev.result = Some(ToolResultOutcome {
                     status: if failed { "error" } else { "ok" },
-                    evidence: rec_evidence("native", rec, "state.status"),
+                    evidence: rec_evidence("native", rec.clone(), "state.status"),
                 });
+                if let Some(perm) = state.get("permission").filter(|v| !v.is_null()) {
+                    res_ev.interaction = Some(Interaction {
+                        purpose: "permission",
+                        resolution: oc_permission_resolution(perm),
+                        request_id: call_id,
+                        evidence: rec_evidence("native", rec, "state.permission"),
+                    });
+                } else if failed {
+                    let out_txt = oc_output_text(out_val.as_ref());
+                    if is_permission_denial_text(&out_txt) {
+                        res_ev.interaction = Some(Interaction {
+                            purpose: "permission",
+                            resolution: "denied",
+                            request_id: call_id,
+                            evidence: rec_evidence("native", rec, "state.error"),
+                        });
+                    }
+                }
                 emitted.push(span.push_event(res_ev, false));
             }
         }
@@ -221,6 +371,8 @@ fn oc_apply_assistant_tail(
                 rec_evidence("native", rec.clone(), "error"),
             );
             ev.message_id = Some(msg_id.to_owned());
+            ev.model = oc_model(data);
+            ev.reasoning_effort = oc_effort(data);
             ev.text = Some(et.clone());
             ev.error = Some(ev_err);
             emitted.push(span.push_event(ev, false));
@@ -343,16 +495,41 @@ pub(in crate::activity) fn read_opencode(
                             Some(t) => t.to_owned(),
                             None => opencode::extract_v2_text(&data),
                         };
-                        if !source.trim().is_empty() {
-                            span.push_human_user(
+                        let mut media = data["parts"]
+                            .as_array()
+                            .or_else(|| data["content"].as_array())
+                            .map(|arr| oc_media_from_parts(arr))
+                            .unwrap_or_default();
+                        if let Some(ext_parts) = session_parts.get(&row_id) {
+                            for ext in ext_parts {
+                                if let Ok(p) = serde_json::from_slice::<Value>(&ext.data) {
+                                    let m = oc_media_from_parts(&[p]);
+                                    if m.count > 0 {
+                                        media.count += m.count;
+                                        for t in m.types {
+                                            if !media.types.iter().any(|x| x == &t) {
+                                                media.types.push(t);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !source.trim().is_empty() || media.count > 0 {
+                            let origin = classify_user_origin(&source, None);
+                            span.push_user_with_origin(
                                 ts,
                                 Some(row_id.clone()),
                                 source,
+                                origin,
                                 rec_evidence("native", format!("message:{row_id}"), "text"),
+                                media,
                             );
                         }
                     }
                     "assistant" => {
+                        let ev_model = oc_model(&data);
+                        let ev_effort = oc_effort(&data);
                         let mut pending_usage = oc_usage(&data, &format!("message:{row_id}"));
                         let mut emitted = Vec::new();
                         let mut has_text = false;
@@ -370,6 +547,8 @@ pub(in crate::activity) fn read_opencode(
                                     "",
                                     OcFamily::V2,
                                     ts,
+                                    ev_model.as_deref(),
+                                    ev_effort.as_deref(),
                                     &mut pending_usage,
                                     &mut emitted,
                                 );
@@ -400,6 +579,8 @@ pub(in crate::activity) fn read_opencode(
                                     &part_id,
                                     OcFamily::V2,
                                     part_ts,
+                                    ev_model.as_deref(),
+                                    ev_effort.as_deref(),
                                     &mut pending_usage,
                                     &mut emitted,
                                 );
@@ -415,6 +596,8 @@ pub(in crate::activity) fn read_opencode(
                                 rec_evidence("native", format!("message:{row_id}"), "text"),
                             );
                             ev.message_id = Some(row_id.clone());
+                            ev.model = ev_model;
+                            ev.reasoning_effort = ev_effort;
                             ev.text = Some(text.to_owned());
                             ev.usage = pending_usage.take();
                             emitted.push(span.push_event(ev, false));
@@ -429,15 +612,30 @@ pub(in crate::activity) fn read_opencode(
                         );
                     }
                     "compaction" => {
-                        if let Some(summary) = label(&data["summary"]) {
+                        let summary = label(&data["summary"])
+                            .or_else(|| label(&data["text"]))
+                            .map(str::to_owned);
+                        let mut meta = serde_json::Map::new();
+                        for key in ["auto", "overflow", "tokens", "preTokens", "postTokens"] {
+                            if let Some(v) = data.get(key) {
+                                meta.insert(key.into(), v.clone());
+                            }
+                        }
+                        if summary.is_some() || !meta.is_empty() {
                             let mut ev = ActivityEvent::base(
                                 0,
-                                "thinking",
+                                "compaction",
                                 ts,
                                 rec_evidence("native", format!("message:{row_id}"), "summary"),
                             );
-                            ev.message_id = Some(row_id);
-                            ev.text = Some(summary.to_owned());
+                            ev.message_id = Some(row_id.clone());
+                            ev.model = oc_model(&data);
+                            ev.reasoning_effort = oc_effort(&data);
+                            ev.text = summary;
+                            ev.usage = oc_usage(&data, &format!("message:{row_id}"));
+                            if !meta.is_empty() {
+                                ev.raw_input = Some(Value::Object(meta));
+                            }
                             span.push_event(ev, false);
                         }
                     }
@@ -503,12 +701,15 @@ pub(in crate::activity) fn read_opencode(
                         .map(|t| if t > 1e12 { t / 1000.0 } else { t })
                 });
 
+                let ev_model = oc_model(&data);
+                let ev_effort = oc_effort(&data);
                 let mut pending_usage = (role == "assistant")
                     .then(|| oc_usage(&data, &format!("message:{msg_id}")))
                     .flatten();
                 let mut emitted = Vec::new();
                 let mut has_text = false;
                 let mut user_texts = Vec::new();
+                let mut user_media = MediaInfo::default();
 
                 let mut prows = part_stmt.query([&msg_id]).map_err(unreadable)?;
                 while let Some(prow) = prows.next().map_err(unreadable)? {
@@ -525,10 +726,20 @@ pub(in crate::activity) fn read_opencode(
                     if role == "user" {
                         if part["synthetic"].as_bool() != Some(true)
                             && part["synthetic"].as_i64() != Some(1)
-                            && part["type"].as_str() == Some("text")
                         {
-                            if let Some(t) = label(&part["text"]) {
-                                user_texts.push(t.to_owned());
+                            match part["type"].as_str() {
+                                Some("text") => {
+                                    if let Some(t) = label(&part["text"]) {
+                                        user_texts.push(t.to_owned());
+                                    }
+                                }
+                                Some("file" | "image") => {
+                                    let mime = label(&part["mime"])
+                                        .or_else(|| label(&part["mediaType"]))
+                                        .unwrap_or("file");
+                                    user_media.add_type(mime);
+                                }
+                                _ => {}
                             }
                         }
                     } else {
@@ -540,17 +751,23 @@ pub(in crate::activity) fn read_opencode(
                             &part_id,
                             OcFamily::V1,
                             ts,
+                            ev_model.as_deref(),
+                            ev_effort.as_deref(),
                             &mut pending_usage,
                             &mut emitted,
                         );
                     }
                 }
-                if role == "user" && !user_texts.is_empty() {
-                    span.push_human_user(
+                if role == "user" && (!user_texts.is_empty() || user_media.count > 0) {
+                    let joined = user_texts.join("\n\n");
+                    let origin = classify_user_origin(&joined, None);
+                    span.push_user_with_origin(
                         ts,
                         Some(msg_id.clone()),
-                        user_texts.join("\n\n"),
+                        joined,
+                        origin,
                         rec_evidence("native", format!("message:{msg_id}"), "part.text"),
+                        user_media,
                     );
                 } else if role == "assistant" {
                     oc_apply_assistant_tail(&mut span, &data, &msg_id, ts, has_text, &mut emitted);
@@ -569,7 +786,3 @@ pub(in crate::activity) fn read_opencode(
         turns,
     ))
 }
-
-// ---------------------------------------------------------------------------
-// Cursor (SQLite `store.db` WAL-visible transaction + `prompt_history.json` fallback)
-// ---------------------------------------------------------------------------

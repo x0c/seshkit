@@ -123,7 +123,20 @@ seshkit usage pi:SESSION_ID
 seshkit usage pi:SESSION_ID --message-id MESSAGE_ID
 seshkit performance pi:SESSION_ID
 seshkit performance pi:SESSION_ID --detail records --limit 100
+seshkit performance pi:SESSION_ID --after-seq 10 --before-seq 50
+seshkit tools --since 7d --detail summary --redact
+seshkit mcp --since 90d --detail summary
+seshkit eval --since 7d --include-subagents --include-ignored --root /path/to/repo
+seshkit share pi:SESSION_ID --format atif-v2 --redact --out /tmp/session.atif.jsonl
+seshkit show pi:SESSION_ID --redact --metadata-only
 ```
+
+`tools`、`mcp`、`eval` 输出只读的客观遥测投影（`seshkit.tools/v1`、`seshkit.mcp/v1`、
+`seshkit.eval-summary/v1`）：成对工具调用与 Shell 错误分类、跨运行时结构化 MCP 调用、
+上下文与 KV 缓存曲线、并发写冲突、轨迹健康诊断、尾部完整性及子代理树汇总。
+常用参数包括 `--redact`（脱敏密钥、邮箱与主目录路径）、`--metadata-only`（剥离正文与原始载荷，保留结构与字节数）、
+`--include-ignored`、`--root <path>`、`--include-subagents`，以及导出 ATIF v2.0 `.atif.jsonl` 的 `--format atif-v2`。
+详见 [`docs/EVAL_TELEMETRY_DESIGN.md`](docs/EVAL_TELEMETRY_DESIGN.md)。
 
 Python 接口：`load_usage`、`summarize_usage`、`UsageSelection`、`load_performance`。
 只需一个 Token 数时读取 `data.summary.metrics.total_tokens.total_to_report`，

@@ -19,19 +19,19 @@ mod runtimes;
 
 pub const ACTIVITY_SCHEMA: &str = "seshkit.activity/v1";
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ActivitySnapshot {
-    pub(super) schema: &'static str,
-    pub(super) runtime: &'static str,
-    pub(super) id: String,
-    pub(super) state: &'static str,
-    pub(super) revision: String,
-    pub(super) events: Vec<ActivityEvent>,
-    pub(super) turns: Vec<Turn>,
+    pub schema: &'static str,
+    pub runtime: &'static str,
+    pub id: String,
+    pub state: &'static str,
+    pub revision: String,
+    pub events: Vec<ActivityEvent>,
+    pub turns: Vec<Turn>,
 }
 
 impl ActivitySnapshot {
-    pub(crate) fn invariants_hold(&self) -> bool {
+    pub fn invariants_hold(&self) -> bool {
         let contiguous = self
             .events
             .iter()
@@ -57,42 +57,54 @@ impl ActivitySnapshot {
     }
 }
 
-#[derive(Serialize)]
-pub(super) struct ActivityEvent {
-    pub(super) seq: usize,
+#[derive(Debug, Clone, Serialize)]
+pub struct ActivityEvent {
+    pub seq: usize,
     #[serde(rename = "type")]
-    pub(super) kind: &'static str,
-    pub(super) ts: Option<f64>,
-    pub(super) turn_id: Option<String>,
-    pub(super) message_id: Option<String>,
-    pub(super) origin: Option<&'static str>,
-    pub(super) evidence: Evidence,
+    pub kind: &'static str,
+    pub ts: Option<f64>,
+    pub turn_id: Option<String>,
+    pub message_id: Option<String>,
+    pub origin: Option<&'static str>,
+    pub evidence: Evidence,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) text: Option<String>,
+    pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) name: Option<String>,
+    pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) call_id: Option<String>,
+    pub call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) stop_reason: Option<String>,
+    pub stop_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) phase: Option<&'static str>,
+    pub phase: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) raw_input: Option<Value>,
+    pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) raw_output: Option<Value>,
+    pub reasoning_effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) result: Option<ToolResultOutcome>,
+    pub output_chars: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) error: Option<EventError>,
+    pub thinking_chars: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) usage: Option<Usage>,
+    pub media_count: Option<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub media_types: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) interaction: Option<Interaction>,
+    pub raw_input: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) terminal: Option<Outcome>,
+    pub raw_output: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) turn_link: Option<&'static str>,
+    pub result: Option<ToolResultOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<EventError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interaction: Option<Interaction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<Outcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_link: Option<&'static str>,
 }
 
 impl ActivityEvent {
@@ -115,6 +127,12 @@ impl ActivityEvent {
             call_id: None,
             stop_reason: None,
             phase: None,
+            model: None,
+            reasoning_effort: None,
+            output_chars: None,
+            thinking_chars: None,
+            media_count: None,
+            media_types: Vec::new(),
             raw_input: None,
             raw_output: None,
             result: None,
@@ -127,68 +145,402 @@ impl ActivityEvent {
     }
 }
 
-#[derive(Clone, Serialize)]
-pub(super) struct Evidence {
-    pub(super) origin: &'static str,
-    pub(super) record: Option<String>,
-    pub(super) field: &'static str,
+#[derive(Debug, Clone, Serialize)]
+pub struct Evidence {
+    pub origin: &'static str,
+    pub record: Option<String>,
+    pub field: &'static str,
 }
 
-#[derive(Serialize)]
-pub(super) struct Turn {
+#[derive(Debug, Clone, Serialize)]
+pub struct Turn {
     // This ID is native when present; ranges, not generated pseudo-IDs,
     // identify provisional turns within a revision.
-    pub(super) turn_id: Option<String>,
-    pub(super) start_seq: usize,
-    pub(super) end_seq: usize,
-    pub(super) outcome: Outcome,
-}
-
-#[derive(Clone, Serialize)]
-pub(super) struct Outcome {
-    pub(super) status: &'static str,
-    pub(super) evidence: Evidence,
-    pub(super) stop_reason: Option<String>,
-    pub(super) error: Option<NativeError>,
-}
-
-#[derive(Clone, Serialize)]
-pub(super) struct NativeError {
-    pub(super) message: Option<String>,
-    pub(super) code: Option<String>,
-}
-
-#[derive(Clone, Serialize)]
-pub(super) struct EventError {
-    pub(super) kind: &'static str,
-    pub(super) message: String,
+    pub turn_id: Option<String>,
+    pub start_seq: usize,
+    pub end_seq: usize,
+    pub outcome: Outcome,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) code: Option<String>,
-    pub(super) evidence: Evidence,
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_chars: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_chars: Option<usize>,
 }
 
-#[derive(Clone, Serialize)]
-pub(super) struct ToolResultOutcome {
-    pub(super) status: &'static str,
-    pub(super) evidence: Evidence,
+#[derive(Debug, Clone, Serialize)]
+pub struct Outcome {
+    pub status: &'static str,
+    pub evidence: Evidence,
+    pub stop_reason: Option<String>,
+    pub error: Option<NativeError>,
 }
 
-#[derive(Clone, Serialize)]
-pub(super) struct Usage {
-    pub(super) model: Option<String>,
-    pub(super) input_tokens: Option<u64>,
-    pub(super) output_tokens: Option<u64>,
-    pub(super) cache_read_tokens: Option<u64>,
-    pub(super) cache_write_tokens: Option<u64>,
-    pub(super) evidence: Evidence,
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeError {
+    pub message: Option<String>,
+    pub code: Option<String>,
 }
 
-#[derive(Clone, Serialize)]
-pub(super) struct Interaction {
-    pub(super) purpose: &'static str,
-    pub(super) resolution: &'static str,
-    pub(super) request_id: Option<String>,
-    pub(super) evidence: Evidence,
+#[derive(Debug, Clone, Serialize)]
+pub struct EventError {
+    pub kind: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    pub evidence: Evidence,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ToolResultOutcome {
+    pub status: &'static str,
+    pub evidence: Evidence,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Usage {
+    pub model: Option<String>,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub cache_read_tokens: Option<u64>,
+    pub cache_write_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
+    pub evidence: Evidence,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Interaction {
+    pub purpose: &'static str,
+    pub resolution: &'static str,
+    pub request_id: Option<String>,
+    pub evidence: Evidence,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct MediaInfo {
+    pub count: usize,
+    pub types: Vec<String>,
+}
+
+impl MediaInfo {
+    pub(super) fn add_type(&mut self, media_type: &str) {
+        let normalized = media_type.trim().to_ascii_lowercase();
+        let label = if normalized.is_empty() {
+            "media".to_owned()
+        } else {
+            normalized
+        };
+        self.count += 1;
+        if !self.types.iter().any(|existing| existing == &label) {
+            self.types.push(label);
+        }
+    }
+
+    pub(super) fn add_image_mime_for_path(&mut self, path: &str) -> bool {
+        if let Some(mime) = image_mime_from_path(path) {
+            self.add_type(mime);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn merge_text_paths(&mut self, text: &str) {
+        let (count, types) = detect_media_in_text(text);
+        if count == 0 {
+            return;
+        }
+        // Only add path-inferred media when native blocks did not already cover them.
+        if self.count == 0 {
+            self.count = count;
+            self.types = types;
+        } else {
+            for t in types {
+                if !self.types.iter().any(|existing| existing == &t) {
+                    self.types.push(t);
+                }
+            }
+        }
+    }
+
+    pub(super) fn merge_value_paths(&mut self, val: &Value) {
+        let mut seen = Vec::new();
+        collect_media_paths_from_value(val, &mut seen, 0);
+        if seen.is_empty() {
+            return;
+        }
+        let mut path_types = Vec::new();
+        for p in &seen {
+            if let Some(mime) = image_mime_from_path(p) {
+                if !path_types.iter().any(|x| x == mime) {
+                    path_types.push(mime.to_owned());
+                }
+            }
+        }
+        if self.count == 0 {
+            self.count = seen.len();
+            self.types = path_types;
+        } else {
+            for t in path_types {
+                if !self.types.iter().any(|x| x == &t) {
+                    self.types.push(t);
+                }
+            }
+        }
+    }
+
+    pub(super) fn apply_to(&self, ev: &mut ActivityEvent) {
+        if self.count > 0 {
+            ev.media_count = Some(self.count);
+            ev.media_types = self.types.clone();
+        }
+    }
+}
+
+fn image_mime_from_path(raw: &str) -> Option<&'static str> {
+    let trimmed = raw
+        .trim()
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '(' | ')' | '[' | ']' | ',' | ';'));
+    if trimmed.len() < 5 || trimmed.len() > 512 {
+        return None;
+    }
+    // Strip optional URL query or fragment.
+    let without_query = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
+    let lower = without_query.to_ascii_lowercase();
+    let (stem, mime) = if let Some(s) = lower.strip_suffix(".png") {
+        (s, "image/png")
+    } else if let Some(s) = lower.strip_suffix(".jpg") {
+        (s, "image/jpeg")
+    } else if let Some(s) = lower.strip_suffix(".jpeg") {
+        (s, "image/jpeg")
+    } else if let Some(s) = lower.strip_suffix(".webp") {
+        (s, "image/webp")
+    } else if let Some(s) = lower.strip_suffix(".gif") {
+        (s, "image/gif")
+    } else {
+        return None;
+    };
+    if stem.is_empty() {
+        return None;
+    }
+    let has_path_shape = without_query.contains('/')
+        || without_query.contains('\\')
+        || without_query.starts_with('~')
+        || without_query.starts_with("./");
+    let has_filename = stem
+        .rsplit(['/', '\\'])
+        .next()
+        .is_some_and(|seg| !seg.is_empty() && seg != ".");
+    (has_path_shape && has_filename).then_some(mime)
+}
+
+/// Detect image file path references (`.png/.jpg/.jpeg/.webp/.gif`) in message text.
+pub fn detect_media_in_text(text: &str) -> (usize, Vec<String>) {
+    if text.is_empty() {
+        return (0, Vec::new());
+    }
+    let mut seen_paths: Vec<String> = Vec::new();
+    let mut types: Vec<String> = Vec::new();
+    for raw_tok in text.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';'
+            )
+    }) {
+        if raw_tok.is_empty() {
+            continue;
+        }
+        let candidate = raw_tok
+            .strip_prefix("file://")
+            .unwrap_or(raw_tok)
+            .trim_start_matches('-');
+        if let Some(mime) = image_mime_from_path(candidate) {
+            let norm = candidate.to_owned();
+            if !seen_paths.iter().any(|p| p == &norm) {
+                seen_paths.push(norm);
+                if !types.iter().any(|t| t == mime) {
+                    types.push(mime.to_owned());
+                }
+            }
+        }
+    }
+    (seen_paths.len(), types)
+}
+
+fn collect_media_paths_from_value(val: &Value, seen: &mut Vec<String>, depth: usize) {
+    if depth > 4 || seen.len() >= 32 {
+        return;
+    }
+    match val {
+        Value::String(s) => {
+            if s.len() <= 16_384 {
+                for raw_tok in s.split(|c: char| {
+                    c.is_whitespace()
+                        || matches!(
+                            c,
+                            '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';'
+                        )
+                }) {
+                    let candidate = raw_tok.strip_prefix("file://").unwrap_or(raw_tok);
+                    if image_mime_from_path(candidate).is_some()
+                        && !seen.iter().any(|p| p == candidate)
+                    {
+                        seen.push(candidate.to_owned());
+                        if seen.len() >= 32 {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter().take(64) {
+                collect_media_paths_from_value(item, seen, depth + 1);
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map.iter().take(64) {
+                if k == "source" || k == "data" || k == "b64_json" {
+                    continue;
+                }
+                collect_media_paths_from_value(v, seen, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn is_permission_denial_text(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    low.contains("the user doesn't want to proceed")
+        || low.contains("user rejected")
+        || low.contains("rejected by user")
+        || low.contains("user declined")
+        || low.contains("tool use was rejected")
+        || low.contains("permission denied")
+        || low.contains("approval denied")
+        || low.contains("blocked by approval policy")
+        || low.contains("denied by policy")
+}
+
+/// Classify user message provenance from generic protocol envelopes and optional
+/// native origin markers. Never returns downstream product names.
+pub fn classify_user_origin(raw_text: &str, native_origin: Option<&str>) -> &'static str {
+    let native = native_origin
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+
+    if let Some(ref orig) = native {
+        match orig.as_str() {
+            "system" | "background_task" | "schedule" | "tool" | "task-notification"
+            | "internal" => return "system",
+            "subagent" | "delegation" | "delegation_callback" => return "delegation_callback",
+            "peer" | "peer_message" | "agent" => return "peer_message",
+            "handoff" | "handoff_notice" => return "handoff_notice",
+            "setting_change" | "settings" => return "setting_change",
+            "injected" | "context" | "environment" | "skill" => return "injected",
+            "human" | "user" | "user_explicit" | "user_input" => {}
+            _ => {
+                let by_text = classify_user_origin_text(raw_text);
+                return if by_text == "human" {
+                    "unknown"
+                } else {
+                    by_text
+                };
+            }
+        }
+    }
+
+    classify_user_origin_text(raw_text)
+}
+
+fn classify_user_origin_text(raw_text: &str) -> &'static str {
+    let trimmed = raw_text.trim();
+    if trimmed.is_empty() {
+        return "unknown";
+    }
+    let low = trimmed.to_ascii_lowercase();
+
+    // Handoff / session continuation notices.
+    if low.starts_with("this session has been handed off")
+        || low.starts_with("continuing from previous session")
+        || low.starts_with("[handoff")
+        || low.starts_with("<handoff")
+        || low.starts_with("[previous conversation summary]:")
+        || low.contains("this session is being continued from a previous conversation")
+    {
+        return "handoff_notice";
+    }
+
+    // Setting change notifications.
+    if low.starts_with("the user changed setting")
+        || low.starts_with("the user updated setting")
+        || low.starts_with("[setting change")
+        || low.starts_with("<setting-change")
+    {
+        return "setting_change";
+    }
+
+    // Peer agent relays.
+    if low.starts_with("[from agent ")
+        || low.starts_with("[from peer ")
+        || low.starts_with("[peer message")
+        || low.starts_with("<agent-message")
+        || low.starts_with("<peer-message")
+    {
+        return "peer_message";
+    }
+
+    // Delegation / subagent / background task callbacks.
+    if low.starts_with("<task-notification>")
+        || low.starts_with("<task_notification>")
+        || low.starts_with("[subagent")
+        || low.starts_with("[delegation")
+        || low.starts_with("[background task")
+        || low.starts_with("[worker")
+        || (low.starts_with('[')
+            && low
+                .chars()
+                .take(120)
+                .collect::<String>()
+                .contains(" callback]"))
+    {
+        return "delegation_callback";
+    }
+
+    // System messages / reminders / command caveats.
+    if (low.starts_with("<system_message>") && !low.contains("<user_request>"))
+        || low.starts_with("<system-reminder>")
+        || low.starts_with("<system_reminder>")
+        || low.starts_with("<local-command-stdout>")
+        || low.starts_with("<local-command-caveat>")
+        || low.starts_with("<turn_aborted>")
+        || low.starts_with("base directory for this skill:")
+    {
+        return "system";
+    }
+
+    // Injected context / instructions / metadata envelopes.
+    if low.starts_with("<environment_context>")
+        || low.starts_with("<permissions instructions>")
+        || low.starts_with("<instructions>")
+        || low.starts_with("# agents.md instructions")
+        || low.starts_with("<skill>")
+        || low.starts_with("<skill ")
+        || low.starts_with("<additional_metadata>")
+        || low.starts_with("<ide_opened_file>")
+        || low.starts_with("<ide_selection>")
+        || low.starts_with("<extremely_important>")
+    {
+        return "injected";
+    }
+
+    "human"
 }
 
 pub(super) fn label(value: &Value) -> Option<&str> {
@@ -203,12 +555,27 @@ pub(super) fn line_evidence(origin: &'static str, line: usize, field: &'static s
     }
 }
 
-pub(super) fn classify_error_kind(code: Option<&str>, message: &str) -> &'static str {
+pub fn classify_error_kind(code: Option<&str>, message: &str) -> &'static str {
     let code_low = code.unwrap_or("").to_ascii_lowercase();
     let msg_low = message.to_ascii_lowercase();
     let has = |needle: &str| code_low.contains(needle) || msg_low.contains(needle);
 
-    if has("usage_limit")
+    if has("handoff_terminated")
+        || has("terminated by handoff")
+        || has("session handed off")
+        || has("handed off")
+        || has("handoff complete")
+    {
+        "handoff_terminated"
+    } else if has("premature_stop")
+        || has("premature stop")
+        || has("stopped early")
+        || has("incomplete response")
+        || has("unexpected stop")
+        || has("turn ended without completion")
+    {
+        "premature_stop"
+    } else if has("usage_limit")
         || has("insufficient_quota")
         || has("quota")
         || has("session limit")
@@ -366,12 +733,41 @@ fn codex_message_phase(entry: &Value, end: Option<&'static str>) -> Option<&'sta
     }
 }
 
+fn codex_media_from_entry(entry: &Value) -> MediaInfo {
+    let mut media = MediaInfo::default();
+    if let Some(arr) = entry["payload"]["content"].as_array() {
+        for block in arr {
+            match block["type"].as_str() {
+                Some("input_image" | "image_url" | "image") => {
+                    let mime = block["image_url"]
+                        .as_str()
+                        .or_else(|| block["url"].as_str())
+                        .and_then(|u| {
+                            u.strip_prefix("data:")
+                                .and_then(|r| r.split(';').next())
+                                .filter(|m| !m.is_empty())
+                        })
+                        .unwrap_or("image");
+                    media.add_type(mime);
+                }
+                Some("input_file" | "file") => {
+                    media.add_type(label(&block["mime_type"]).unwrap_or("document"));
+                }
+                _ => {}
+            }
+        }
+    }
+    media
+}
+
 #[derive(Default)]
 struct CodexActivity {
     events: Vec<ActivityEvent>,
     turns: Vec<Turn>,
     active: Option<usize>,
     pending_questions: HashMap<String, usize>,
+    current_model: Option<String>,
+    current_effort: Option<String>,
 }
 
 impl CodexActivity {
@@ -382,6 +778,10 @@ impl CodexActivity {
             start_seq: start,
             end_seq: start - 1,
             outcome,
+            model: self.current_model.clone(),
+            reasoning_effort: self.current_effort.clone(),
+            output_chars: None,
+            thinking_chars: None,
         });
         self.active = Some(self.turns.len() - 1);
         self.pending_questions.clear();
@@ -389,10 +789,84 @@ impl CodexActivity {
 
     fn row(&mut self, line: usize, entry: &Value, events: Vec<TranscriptEvent>) -> bool {
         let payload = &entry["payload"];
+        let entry_type = entry["type"].as_str().unwrap_or("");
+        let payload_type = payload["type"].as_str().unwrap_or("");
+
+        // Track configured model & reasoning effort from Codex turn_context.
+        if entry_type == "turn_context" {
+            if let Some(m) = label(&payload["model"])
+                .or_else(|| label(&payload["collaboration_mode"]["settings"]["model"]))
+            {
+                self.current_model = Some(m.to_owned());
+            }
+            if let Some(eff) = label(&payload["effort"])
+                .or_else(|| label(&payload["reasoning_effort"]))
+                .or_else(|| label(&payload["collaboration_mode"]["settings"]["reasoning_effort"]))
+            {
+                self.current_effort = Some(eff.to_owned());
+            }
+            if let Some(i) = self.active {
+                if self.current_model.is_some() {
+                    self.turns[i].model = self.current_model.clone();
+                }
+                if self.current_effort.is_some() {
+                    self.turns[i].reasoning_effort = self.current_effort.clone();
+                }
+            }
+            return false;
+        }
+
+        // First-class compaction event for Codex compacted markers.
+        if entry_type == "compacted" || matches!(payload_type, "compacted" | "context_compacted") {
+            let seq = self.events.len() + 1;
+            let mut ev = ActivityEvent::base(
+                seq,
+                "compaction",
+                crate::parsers::parse_json_timestamp(entry.get("timestamp")),
+                line_evidence("native", line, "payload.type"),
+            );
+            ev.turn_id = self
+                .active
+                .and_then(|i| self.turns[i].turn_id.clone())
+                .or_else(|| label(&payload["turn_id"]).map(str::to_owned));
+            ev.model = self.current_model.clone();
+            ev.reasoning_effort = self.current_effort.clone();
+            ev.text = label(&payload["message"])
+                .or_else(|| label(&payload["summary"]))
+                .or_else(|| label(&entry["message"]))
+                .map(str::to_owned);
+            let mut meta = serde_json::Map::new();
+            if let Some(trigger) = payload.get("trigger") {
+                meta.insert("trigger".into(), trigger.clone());
+            }
+            if let Some(arr) = payload["replacement_history"].as_array() {
+                meta.insert("replacement_history_len".into(), arr.len().into());
+            }
+            if !meta.is_empty() {
+                ev.raw_input = Some(Value::Object(meta));
+            }
+            ev.turn_link = Some(if self.active.is_some() {
+                "attached"
+            } else {
+                "unassigned"
+            });
+            self.events.push(ev);
+            if let Some(i) = self.active {
+                self.turns[i].end_seq = self.events.len();
+            }
+            return false;
+        }
+
         let id = label(&payload["turn_id"]);
         let start = codex::turn::is_start(entry);
         let end = codex::turn::terminal_kind(entry);
-        let is_human = events.iter().any(|e| e.event_type == "user_message");
+        let user_origins: Vec<&'static str> = events
+            .iter()
+            .filter(|e| e.event_type == "user_message")
+            .map(|e| classify_user_origin(e.text.as_deref().unwrap_or(""), None))
+            .collect();
+        let is_human = user_origins.contains(&"human");
+        let is_any_user = !user_origins.is_empty();
         if start {
             let outcome = Outcome::in_progress("native", line, "payload.type");
             if let Some(active) = self.active.filter(|&i| {
@@ -406,7 +880,7 @@ impl CodexActivity {
             } else {
                 self.start(id, outcome);
             }
-        } else if is_human
+        } else if (is_human || (is_any_user && self.active.is_none()))
             && self.active.is_none_or(|i| {
                 let t = &self.turns[i];
                 t.outcome.status != "in_progress"
@@ -464,6 +938,8 @@ impl CodexActivity {
         let visible = end.is_none() || (end == Some("completed") && active.is_some());
         let phase = codex_message_phase(entry, end);
         let mut attached_error_to_text = false;
+        let native_media = codex_media_from_entry(entry);
+        let mut user_idx = 0usize;
         if visible {
             for atom in events {
                 let seq = self.events.len() + 1;
@@ -476,11 +952,32 @@ impl CodexActivity {
                 );
                 ev.turn_id = turn_id.clone();
                 ev.message_id = native_message_id.map(str::to_owned);
-                ev.origin = (atom.event_type == "user_message").then_some("human");
+                ev.model = self.current_model.clone();
+                ev.reasoning_effort = self.current_effort.clone();
+                if atom.event_type == "user_message" {
+                    ev.origin = Some(user_origins.get(user_idx).copied().unwrap_or("unknown"));
+                    user_idx += 1;
+                }
                 if ev.kind == "assistant_message" {
                     ev.phase = phase;
                 }
                 ev.text = atom.text;
+                if let Some(ref txt) = ev.text {
+                    let chars = txt.chars().count();
+                    if ev.kind == "assistant_message" {
+                        ev.output_chars = Some(chars);
+                        if let Some(i) = active {
+                            self.turns[i].output_chars =
+                                Some(self.turns[i].output_chars.unwrap_or(0) + chars);
+                        }
+                    } else if ev.kind == "thinking" {
+                        ev.thinking_chars = Some(chars);
+                        if let Some(i) = active {
+                            self.turns[i].thinking_chars =
+                                Some(self.turns[i].thinking_chars.unwrap_or(0) + chars);
+                        }
+                    }
+                }
                 ev.name = atom.name;
                 ev.call_id = call_id.clone();
                 ev.raw_input = atom.input;
@@ -490,6 +987,23 @@ impl CodexActivity {
                 } else {
                     "unassigned"
                 });
+
+                if ev.kind == "user_message" {
+                    let mut media = native_media.clone();
+                    if let Some(ref txt) = ev.text {
+                        media.merge_text_paths(txt);
+                    }
+                    media.apply_to(&mut ev);
+                } else if matches!(ev.kind, "tool_call" | "tool_result") {
+                    let mut media = MediaInfo::default();
+                    if let Some(ref v) = ev.raw_input {
+                        media.merge_value_paths(v);
+                    }
+                    if let Some(ref v) = ev.raw_output {
+                        media.merge_value_paths(v);
+                    }
+                    media.apply_to(&mut ev);
+                }
 
                 if ev.kind == "tool_call"
                     && matches!(
@@ -525,6 +1039,19 @@ impl CodexActivity {
                                 inter.resolution = if answered { "answered" } else { "unknown" };
                             }
                         }
+                    }
+                    let out_str = ev
+                        .raw_output
+                        .as_ref()
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if !out_str.is_empty() && is_permission_denial_text(out_str) {
+                        ev.interaction = Some(Interaction {
+                            purpose: "permission",
+                            resolution: "denied",
+                            request_id: call_id.clone(),
+                            evidence: line_evidence("native", line, "payload.output"),
+                        });
                     }
                 }
                 if ev.kind == "assistant_message"
@@ -588,6 +1115,8 @@ impl CodexActivity {
             line_evidence("native", line, "payload.type"),
         );
         ev.turn_id = turn_id;
+        ev.model = self.current_model.clone();
+        ev.reasoning_effort = self.current_effort.clone();
         ev.terminal = terminal;
         ev.error = error;
         ev.turn_link = Some(if attached { "attached" } else { "unassigned" });
@@ -634,7 +1163,7 @@ pub fn read_activity(runtime: &str, id: &str, path: &Path) -> Result<ActivitySna
 
 #[cfg(test)]
 mod tests {
-    use super::read_activity;
+    use super::{classify_error_kind, classify_user_origin, detect_media_in_text, read_activity};
     use serde_json::{json, Value};
 
     fn write_temp_jsonl(tag: &str, lines: &[Value]) -> std::path::PathBuf {
@@ -654,6 +1183,119 @@ mod tests {
             + "\n";
         std::fs::write(&path, body).unwrap();
         path
+    }
+
+    #[test]
+    fn origin_error_and_media_classifiers_cover_generic_envelopes() {
+        assert_eq!(
+            classify_user_origin("Fix the failing test", Some("human")),
+            "human"
+        );
+        assert_eq!(
+            classify_user_origin("Fix the failing test", Some("USER_EXPLICIT")),
+            "human"
+        );
+        assert_eq!(
+            classify_user_origin("[from agent worker] patch ready", Some("USER_EXPLICIT")),
+            "peer_message"
+        );
+        assert_eq!(
+            classify_user_origin("[from agent worker] patch ready", Some("human")),
+            "peer_message"
+        );
+        assert_eq!(
+            classify_user_origin("<task-notification>done</task-notification>", None),
+            "delegation_callback"
+        );
+        assert_eq!(
+            classify_user_origin("[subagent callback] finished", None),
+            "delegation_callback"
+        );
+        assert_eq!(
+            classify_user_origin("This session has been handed off to a new worker", None),
+            "handoff_notice"
+        );
+        assert_eq!(
+            classify_user_origin("The user changed setting effort=high", None),
+            "setting_change"
+        );
+        assert_eq!(
+            classify_user_origin("<environment_context>cwd=/tmp</environment_context>", None),
+            "injected"
+        );
+        assert_eq!(
+            classify_user_origin("<system-reminder>keep concise</system-reminder>", None),
+            "system"
+        );
+        assert_eq!(
+            classify_user_origin("hello", Some("SUBAGENT")),
+            "delegation_callback"
+        );
+
+        assert_eq!(
+            classify_error_kind(Some("handoff_terminated"), "session handed off"),
+            "handoff_terminated"
+        );
+        assert_eq!(
+            classify_error_kind(None, "premature stop without final answer"),
+            "premature_stop"
+        );
+
+        let (count, types) = detect_media_in_text(
+            "Check /tmp/a.png and ~/shots/b.JPG plus /tmp/a.png again and ./c.webp",
+        );
+        assert_eq!(count, 3);
+        assert_eq!(types, vec!["image/png", "image/jpeg", "image/webp"]);
+    }
+
+    #[test]
+    fn codex_activity_propagates_model_effort_compaction_media_and_permission_denial() {
+        let path = write_temp_jsonl(
+            "codex-eval",
+            &[
+                json!({"type":"turn_context","timestamp":"2026-12-20T10:00:00Z","payload":{"model":"gpt-5.4","effort":"high"}}),
+                json!({"type":"event_msg","timestamp":"2026-12-20T10:00:01Z","payload":{"type":"task_started","turn_id":"t1"}}),
+                json!({"type":"response_item","timestamp":"2026-12-20T10:00:02Z","payload":{"type":"message","role":"user","turn_id":"t1","content":[{"type":"input_text","text":"Check /tmp/screen.png"},{"type":"input_image","image_url":"data:image/png;base64,abc"}]}}),
+                json!({"type":"compacted","timestamp":"2026-12-20T10:00:03Z","payload":{"message":"compacted history","replacement_history":[1,2,3]}}),
+                json!({"type":"response_item","timestamp":"2026-12-20T10:00:04Z","payload":{"type":"function_call","turn_id":"t1","call_id":"c1","name":"shell","arguments":"{\"cmd\":\"rm -rf /tmp/x\"}"}}),
+                json!({"type":"response_item","timestamp":"2026-12-20T10:00:05Z","payload":{"type":"function_call_output","turn_id":"t1","call_id":"c1","output":"rejected by user approval denied"}}),
+                json!({"type":"event_msg","timestamp":"2026-12-20T10:00:06Z","payload":{"type":"task_complete","turn_id":"t1"}}),
+            ],
+        );
+        let snap = read_activity("codex", "cx-eval", &path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(snap.invariants_hold());
+        let val = serde_json::to_value(&snap).unwrap();
+        assert_eq!(val["turns"][0]["model"], "gpt-5.4");
+        assert_eq!(val["turns"][0]["reasoning_effort"], "high");
+
+        let user_ev = val["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "user_message")
+            .unwrap();
+        assert_eq!(user_ev["origin"], "human");
+        assert_eq!(user_ev["media_count"], 1);
+        assert_eq!(user_ev["media_types"], json!(["image/png"]));
+
+        let compact_ev = val["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "compaction")
+            .unwrap();
+        assert_eq!(compact_ev["text"], "compacted history");
+        assert_eq!(compact_ev["raw_input"]["replacement_history_len"], 3);
+
+        let res_ev = val["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "tool_result")
+            .unwrap();
+        assert_eq!(res_ev["interaction"]["purpose"], "permission");
+        assert_eq!(res_ev["interaction"]["resolution"], "denied");
     }
 
     #[test]
@@ -733,5 +1375,7 @@ mod tests {
             .unwrap();
         assert_eq!(fallback_ev["text"], "Finished.");
         assert_eq!(fallback_ev["phase"], "final_answer");
+        assert_eq!(fallback_ev["output_chars"], 9);
+        assert_eq!(snap3["turns"][0]["output_chars"], 9);
     }
 }

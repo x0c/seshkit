@@ -329,3 +329,157 @@ fn antigravity_parking_step_with_pending_async_stays_in_progress() {
         .unwrap();
     assert!(last_asst.get("stop_reason").is_none());
 }
+
+#[test]
+fn claude_pi_opencode_and_antigravity_emit_compaction_media_origin_model_and_permission() {
+    let dir = tmp_dir("r1-r4-r6");
+
+    // Claude
+    let claude_path = dir.join("claude.jsonl");
+    let claude_lines = [
+        json!({"type":"user","timestamp":"2026-12-20T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Fix layout"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aaa"}}]}}),
+        json!({"type":"user","timestamp":"2026-12-20T10:00:01Z","origin":{"kind":"human"},"message":{"role":"user","content":"[from agent worker] patch landed"}}),
+        json!({"type":"system","subtype":"compact_boundary","timestamp":"2026-12-20T10:00:02Z","content":"Compacted prior turns","compactMetadata":{"preTokens":120000}}),
+        json!({"type":"assistant","timestamp":"2026-12-20T10:00:03Z","message":{"id":"am1","model":"claude-opus-4-6","stop_reason":"tool_use","usage":{"input_tokens":100,"output_tokens":20,"speed":"fast"},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}),
+        json!({"type":"user","timestamp":"2026-12-20T10:00:04Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"The user doesn't want to proceed with this tool use."}]}}),
+    ];
+    std::fs::write(
+        &claude_path,
+        claude_lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let claude_snap = read_activity("claude", "cl-test", &claude_path).unwrap();
+    assert!(claude_snap.invariants_hold());
+    let cv = serde_json::to_value(&claude_snap).unwrap();
+    let cevs = cv["events"].as_array().unwrap();
+    assert_eq!(cevs[0]["origin"], "human");
+    assert_eq!(cevs[0]["media_count"], 1);
+    assert_eq!(cevs[0]["media_types"], json!(["image/png"]));
+    assert_eq!(cevs[1]["origin"], "peer_message");
+    assert_eq!(cevs[2]["type"], "compaction");
+    assert_eq!(cevs[2]["text"], "Compacted prior turns");
+    assert_eq!(cevs[3]["model"], "claude-opus-4-6");
+    assert_eq!(cevs[3]["usage"]["speed"], "fast");
+    assert_eq!(cevs[4]["interaction"]["purpose"], "permission");
+    assert_eq!(cevs[4]["interaction"]["resolution"], "denied");
+    assert_eq!(cv["turns"][0]["model"], "claude-opus-4-6");
+
+    // Pi
+    let pi_path = dir.join("pi.jsonl");
+    let pi_lines = [
+        json!({"type":"session","id":"s0","timestamp":"2026-12-20T10:00:00Z"}),
+        json!({"type":"model_change","id":"e1","parentId":"s0","modelId":"deepseek-v4.1-flash"}),
+        json!({"type":"thinking_level_change","id":"e2","parentId":"e1","thinkingLevel":"high"}),
+        json!({"type":"message","id":"e3","parentId":"e2","message":{"role":"user","content":[{"type":"text","text":"Check screenshot"},{"type":"image","mimeType":"image/webp","data":"xyz"}]}}),
+        json!({"type":"compaction","id":"e4","parentId":"e3","summary":"Summary of earlier steps","tokensBefore":95000}),
+        json!({"type":"message","id":"e5","parentId":"e4","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Checked."}]}}),
+    ];
+    std::fs::write(
+        &pi_path,
+        pi_lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let pi_snap = read_activity("pi", "pi-test", &pi_path).unwrap();
+    assert!(pi_snap.invariants_hold());
+    let pv = serde_json::to_value(&pi_snap).unwrap();
+    let pevs = pv["events"].as_array().unwrap();
+    assert_eq!(pevs[0]["media_count"], 1);
+    assert_eq!(pevs[0]["media_types"], json!(["image/webp"]));
+    assert_eq!(pevs[1]["type"], "compaction");
+    assert_eq!(pevs[1]["text"], "Summary of earlier steps");
+    assert_eq!(pevs[2]["model"], "deepseek-v4.1-flash");
+    assert_eq!(pevs[2]["reasoning_effort"], "high");
+    assert_eq!(pevs[2]["output_chars"], 8);
+    assert_eq!(pv["turns"][0]["model"], "deepseek-v4.1-flash");
+    assert_eq!(pv["turns"][0]["reasoning_effort"], "high");
+    assert_eq!(pv["turns"][0]["output_chars"], 8);
+
+    // OpenCode V2 compaction row + permission part
+    let oc_db = dir.join("opencode-r6.db");
+    let conn = Connection::open(&oc_db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, title TEXT, directory TEXT, parent_id TEXT, time_updated INTEGER);
+         CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, type TEXT, data TEXT, time_created INTEGER);",
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO session_v2 VALUES ('ses_r6', 'Eval', '/tmp', NULL, 1796000000000)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO session_message VALUES ('u1', 'ses_r6', 1, 'user', ?1, 1796000001000)",
+        [json!({"text":"The user changed setting model=sonnet"}).to_string()],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO session_message VALUES ('c1', 'ses_r6', 2, 'compaction', ?1, 1796000002000)",
+        [json!({"summary":"Compacted V2 state","auto":true}).to_string()],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO session_message VALUES ('a1', 'ses_r6', 3, 'assistant', ?1, 1796000003000)",
+        [json!({
+            "modelID": "claude-sonnet-4-5",
+            "variant": "medium",
+            "finish": "stop",
+            "parts": [
+                {"type":"permission","id":"perm1","status":"approved"},
+                {"type":"text","text":"All set"}
+            ]
+        })
+        .to_string()],
+    )
+    .unwrap();
+    drop(conn);
+    let oc_snap = read_activity("opencode", "ses_r6", &oc_db).unwrap();
+    assert!(oc_snap.invariants_hold());
+    let ov = serde_json::to_value(&oc_snap).unwrap();
+    let oevs = ov["events"].as_array().unwrap();
+    assert_eq!(oevs[0]["origin"], "setting_change");
+    assert_eq!(oevs[1]["type"], "compaction");
+    assert_eq!(oevs[1]["text"], "Compacted V2 state");
+    assert_eq!(oevs[2]["interaction"]["purpose"], "permission");
+    assert_eq!(oevs[2]["interaction"]["resolution"], "approved");
+    assert_eq!(oevs[3]["model"], "claude-sonnet-4-5");
+    assert_eq!(oevs[3]["reasoning_effort"], "medium");
+
+    // Antigravity media field + CHECKPOINT compaction
+    let ag_path = dir.join("ag.jsonl");
+    let ag_lines = [
+        json!({"step_index":1,"source":"USER","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>Inspect image</USER_REQUEST>","media":[{"mime_type":"image/jpeg"}]}),
+        json!({"step_index":2,"type":"CHECKPOINT","status":"DONE","content":"# Resuming from a compaction"}),
+        json!({"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-3-pro","reasoning_effort":"high","content":"Looks good."}),
+    ];
+    std::fs::write(
+        &ag_path,
+        ag_lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let ag_snap = read_activity("antigravity", "ag-r6", &ag_path).unwrap();
+    assert!(ag_snap.invariants_hold());
+    let av = serde_json::to_value(&ag_snap).unwrap();
+    let aevs = av["events"].as_array().unwrap();
+    assert_eq!(aevs[0]["media_count"], 1);
+    assert_eq!(aevs[0]["media_types"], json!(["image/jpeg"]));
+    assert_eq!(aevs[1]["type"], "compaction");
+    assert_eq!(aevs[2]["model"], "gemini-3-pro");
+    assert_eq!(aevs[2]["reasoning_effort"], "high");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

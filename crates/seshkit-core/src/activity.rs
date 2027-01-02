@@ -6,8 +6,14 @@ use serde_json::Value;
 
 use crate::models::ConversationMessage;
 
+mod config;
 mod snapshot;
-pub use snapshot::{read_activity, ActivitySnapshot, ACTIVITY_SCHEMA};
+pub use config::{read_session_config, SessionConfigFingerprint};
+pub use snapshot::{
+    classify_error_kind, classify_user_origin, detect_media_in_text, read_activity, ActivityEvent,
+    ActivitySnapshot, EventError, Evidence, Interaction, NativeError, Outcome, ToolResultOutcome,
+    Turn, Usage, ACTIVITY_SCHEMA,
+};
 
 pub(crate) struct Event<'a> {
     pub timestamp: Option<f64>,

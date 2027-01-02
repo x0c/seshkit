@@ -118,7 +118,23 @@ seshkit usage pi:SESSION_ID
 seshkit usage pi:SESSION_ID --message-id MESSAGE_ID
 seshkit performance pi:SESSION_ID
 seshkit performance pi:SESSION_ID --detail records --limit 100
+seshkit performance pi:SESSION_ID --after-seq 10 --before-seq 50
+seshkit tools --since 7d --detail summary --redact
+seshkit mcp --since 90d --detail summary
+seshkit eval --since 7d --include-subagents --include-ignored --root /path/to/repo
+seshkit share pi:SESSION_ID --format atif-v2 --redact --out /tmp/session.atif.jsonl
+seshkit show pi:SESSION_ID --redact --metadata-only
 ```
+
+`tools`, `mcp`, and `eval` emit read-only objective projections (`seshkit.tools/v1`,
+`seshkit.mcp/v1`, `seshkit.eval-summary/v1`): paired tool calls and shell errors,
+structured cross-runtime MCP invocations, context/KV-cache curves, concurrent file
+write collisions, trajectory health checks, tail integrity, and subagent tree rollups.
+Common flags include `--redact` (mask secrets, PII, and home paths),
+`--metadata-only` (strip prose and raw payloads while keeping counts and sizes),
+`--include-ignored`, `--root <path>`, `--include-subagents`, and `--format atif-v2`
+for consolidated ATIF v2.0 `.atif.jsonl` export. See
+[`docs/EVAL_TELEMETRY_DESIGN.md`](docs/EVAL_TELEMETRY_DESIGN.md).
 
 Python: `load_usage`, `summarize_usage`, `UsageSelection`, and `load_performance`.
 For one token number, use `data.summary.metrics.total_tokens.total_to_report`

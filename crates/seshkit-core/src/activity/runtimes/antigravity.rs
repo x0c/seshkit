@@ -20,6 +20,72 @@ fn ag_usage(entry: &Value, record: &str) -> Option<Usage> {
     )
 }
 
+fn ag_media_from_entry(entry: &Value) -> MediaInfo {
+    let mut media = MediaInfo::default();
+    match entry.get("media") {
+        Some(Value::Array(items)) => {
+            for item in items {
+                if let Some(s) = item.as_str() {
+                    if !media.add_image_mime_for_path(s) {
+                        media.add_type("media");
+                    }
+                } else if let Some(obj) = item.as_object() {
+                    let mime = obj
+                        .get("mime_type")
+                        .or_else(|| obj.get("mimeType"))
+                        .or_else(|| obj.get("type"))
+                        .and_then(Value::as_str);
+                    if let Some(m) = mime {
+                        media.add_type(m);
+                    } else if let Some(p) = obj
+                        .get("path")
+                        .or_else(|| obj.get("uri"))
+                        .and_then(Value::as_str)
+                    {
+                        if !media.add_image_mime_for_path(p) {
+                            media.add_type("media");
+                        }
+                    } else {
+                        media.add_type("media");
+                    }
+                }
+            }
+        }
+        Some(Value::Object(obj)) => {
+            let mime = obj
+                .get("mime_type")
+                .or_else(|| obj.get("mimeType"))
+                .or_else(|| obj.get("type"))
+                .and_then(Value::as_str)
+                .unwrap_or("media");
+            media.add_type(mime);
+        }
+        Some(Value::String(s)) if !s.trim().is_empty() => {
+            if !media.add_image_mime_for_path(s) {
+                media.add_type("media");
+            }
+        }
+        _ => {}
+    }
+    media
+}
+
+fn ag_model(entry: &Value) -> Option<String> {
+    let u = entry.get("usage");
+    model_name(
+        entry
+            .get("model")
+            .or_else(|| u.and_then(|u| u.get("model"))),
+    )
+}
+
+fn ag_effort(entry: &Value) -> Option<String> {
+    label(&entry["reasoning_effort"])
+        .or_else(|| label(&entry["effort"]))
+        .or_else(|| label(&entry["thinking_level"]))
+        .map(str::to_owned)
+}
+
 pub(in crate::activity) fn read_antigravity(
     id: &str,
     path: &Path,
@@ -52,23 +118,54 @@ pub(in crate::activity) fn read_antigravity(
             .or_else(|| parse_json_timestamp(entry.get("created_at")));
 
         match kind {
-            "USER_INPUT" if ag::is_human_user_row(&entry) => {
-                pending.clear();
-                prev_assistant_text = None;
-                parked_async_done = None;
-                if let Some(raw) = entry["content"].as_str() {
+            "USER_INPUT" => {
+                let raw = entry["content"].as_str().unwrap_or("");
+                let media = ag_media_from_entry(&entry);
+                if ag::is_human_user_row(&entry) {
+                    pending.clear();
+                    prev_assistant_text = None;
+                    parked_async_done = None;
                     let text = ag::unwrap_user_request_with_media(raw);
-                    if !text.is_empty() {
-                        span.push_human_user(
+                    if !text.is_empty() || media.count > 0 {
+                        let origin = classify_user_origin(&text, entry["source"].as_str());
+                        span.push_user_with_origin(
                             ts,
                             None,
                             text,
+                            origin,
                             rec_evidence("native", record_tag, "content"),
+                            media,
                         );
                     }
+                } else if !raw.trim().is_empty() || media.count > 0 {
+                    let origin = classify_user_origin(raw, entry["source"].as_str());
+                    span.push_user_with_origin(
+                        ts,
+                        None,
+                        raw.trim().to_owned(),
+                        origin,
+                        rec_evidence("native", record_tag, "content"),
+                        media,
+                    );
                 }
             }
+            "CHECKPOINT" => {
+                let mut ev = ActivityEvent::base(
+                    0,
+                    "compaction",
+                    ts,
+                    rec_evidence("native", record_tag, "content"),
+                );
+                ev.model = ag_model(&entry);
+                ev.reasoning_effort = ag_effort(&entry);
+                ev.text = label(&entry["content"])
+                    .or_else(|| label(&entry["summary"]))
+                    .map(str::to_owned);
+                span.push_event(ev, false);
+            }
             "PLANNER_RESPONSE" => {
+                let ev_model = ag_model(&entry);
+                let ev_effort = ag_effort(&entry);
                 let mut pending_usage = ag_usage(&entry, &record_tag);
                 let mut emitted = Vec::new();
 
@@ -81,6 +178,8 @@ pub(in crate::activity) fn read_antigravity(
                         ts,
                         rec_evidence("native", record_tag.clone(), "thinking"),
                     );
+                    ev.model = ev_model.clone();
+                    ev.reasoning_effort = ev_effort.clone();
                     ev.text = Some(thought.to_owned());
                     ev.usage = pending_usage.take();
                     emitted.push(span.push_event(ev, false));
@@ -96,6 +195,8 @@ pub(in crate::activity) fn read_antigravity(
                             ts,
                             rec_evidence("native", record_tag.clone(), "response"),
                         );
+                        ev.model = ev_model.clone();
+                        ev.reasoning_effort = ev_effort.clone();
                         ev.text = Some(text);
                         ev.usage = pending_usage.take();
                         emitted.push(span.push_event(ev, false));
@@ -108,6 +209,8 @@ pub(in crate::activity) fn read_antigravity(
                         ts,
                         rec_evidence("native", record_tag.clone(), "error"),
                     );
+                    ev.model = ev_model.clone();
+                    ev.reasoning_effort = ev_effort.clone();
                     ev.text = Some(err_txt.clone());
                     ev.error = Some(EventError {
                         kind: err_kind,
@@ -138,6 +241,8 @@ pub(in crate::activity) fn read_antigravity(
                             ts,
                             rec_evidence("native", record_tag.clone(), "tool_calls"),
                         );
+                        ev.model = ev_model.clone();
+                        ev.reasoning_effort = ev_effort.clone();
                         ev.name = Some(name);
                         ev.call_id = Some(call_id);
                         ev.raw_input =
@@ -199,6 +304,8 @@ pub(in crate::activity) fn read_antigravity(
                         ts,
                         rec_evidence("native", record_tag.clone(), "error"),
                     );
+                    ev.model = ag_model(&entry);
+                    ev.reasoning_effort = ag_effort(&entry);
                     ev.text = Some(err_txt.clone());
                     ev.error = Some(EventError {
                         kind: err_kind,
@@ -246,11 +353,22 @@ pub(in crate::activity) fn read_antigravity(
                         0,
                         "tool_result",
                         ts,
-                        rec_evidence("native", record_tag, "status"),
+                        rec_evidence("native", record_tag.clone(), "status"),
                     );
                     if let Some((_, cid, cname)) = matched {
                         ev.call_id = Some(cid);
                         ev.name = Some(cname);
+                    }
+                    if matches!(status, "ERROR" | "INVALID") {
+                        let out_txt = raw_output.as_ref().and_then(Value::as_str).unwrap_or("");
+                        if !out_txt.is_empty() && is_permission_denial_text(out_txt) {
+                            ev.interaction = Some(Interaction {
+                                purpose: "permission",
+                                resolution: "denied",
+                                request_id: ev.call_id.clone(),
+                                evidence: rec_evidence("native", record_tag, "content"),
+                            });
+                        }
                     }
                     ev.raw_output = raw_output;
                     ev.result = result;
@@ -286,7 +404,3 @@ pub(in crate::activity) fn read_antigravity(
         turns,
     ))
 }
-
-// ---------------------------------------------------------------------------
-// OpenCode (SQLite V1 & V2, WAL-visible read transaction)
-// ---------------------------------------------------------------------------

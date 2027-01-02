@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/x0c/seshkit/schemas/skills.v1.json",
   "title": "SeshKit Skill Invocations (seshkit.skills/v1)",
-  "description": "Normalized cross-runtime skill invocation dataset separating active (explicit) user invocations from passive (auto) model-side skill tool calls and read-only SKILL.md accesses, with native/inferred evidence.",
+  "description": "Normalized cross-runtime skill invocation dataset separating active (explicit) user invocations from passive (auto) model-side skill tool calls, read-only SKILL.md accesses, and maintenance reads, with native/inferred evidence and follow-up reference/script signals.",
   "type": "object",
   "required": ["schema", "summary"],
   "properties": {
@@ -13,6 +13,11 @@
     },
     "runtime": { "type": "string" },
     "session_id": { "type": ["string", "null"] },
+    "available_skills": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Snapshot of skills advertised as available in native session metadata (never counted as invocations)."
+    },
     "invocations": {
       "type": "array",
       "items": { "$ref": "#/$defs/invocation" }
@@ -43,6 +48,26 @@
           "type": "string",
           "enum": ["command", "attached", "skill_tool", "file_read", "unknown"]
         },
+        "kind": {
+          "type": "string",
+          "enum": ["invocation", "maintenance_read"],
+          "description": "Distinguishes true skill triggers from reads of a SKILL.md that is also written/edited in the same session."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ok", "error", "unknown"],
+          "description": "Paired tool_result outcome for the invocation when available; unknown when unpaired or not recorded."
+        },
+        "references_read": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Follow-up reference files read under the same skill directory within the session."
+        },
+        "scripts_run": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Follow-up scripts executed under the same skill directory within the session."
+        },
         "evidence": { "$ref": "#/$defs/evidence" },
         "arguments": { "type": ["string", "null"] },
         "path": { "type": ["string", "null"] },
@@ -64,6 +89,10 @@
         "explicit_count": { "type": "integer", "minimum": 0 },
         "auto_count": { "type": "integer", "minimum": 0 },
         "unknown_count": { "type": "integer", "minimum": 0 },
+        "maintenance_read_count": { "type": "integer", "minimum": 0 },
+        "ok_count": { "type": "integer", "minimum": 0 },
+        "error_count": { "type": "integer", "minimum": 0 },
+        "unknown_status_count": { "type": "integer", "minimum": 0 },
         "detections": {
           "type": "object",
           "additionalProperties": { "type": "integer", "minimum": 0 }

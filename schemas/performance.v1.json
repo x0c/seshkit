@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/x0c/seshkit/schemas/performance.v1.json",
   "title": "SeshKit Performance Snapshot (seshkit.performance/v1)",
-  "description": "Read-only timing/rate observations over preserved native history for one session: a bounded summary plus optional paged records. Rates are derived only from explicitly authorized native numerator/interval pairs; missing stays missing and invalid never becomes zero speed. Never native message content, paths, credentials or raw payloads.",
+  "description": "Read-only timing/rate observations over preserved native history for one session: a bounded summary plus optional paged records and additive temporal waterfall breakdown. Rates are derived only from explicitly authorized native numerator/interval pairs; missing stays missing and invalid never becomes zero speed. Never native message content, paths, credentials or raw payloads.",
   "type": "object",
   "required": ["schema", "runtime", "state", "history_view", "watermark", "entries_read", "summary"],
   "properties": {
@@ -27,7 +27,11 @@
       "type": "object",
       "properties": {
         "turn_id": { "type": "string" },
-        "message_id": { "type": "string" }
+        "message_id": { "type": "string" },
+        "after_seq": { "type": "integer", "minimum": 1, "description": "Inclusive lower event sequence bound for window slicing." },
+        "before_seq": { "type": "integer", "minimum": 1, "description": "Inclusive upper event sequence bound for window slicing." },
+        "after_ts": { "type": "number", "description": "Inclusive lower UTC epoch seconds bound for window slicing." },
+        "before_ts": { "type": "number", "description": "Inclusive upper UTC epoch seconds bound for window slicing." }
       },
       "additionalProperties": false
     },
@@ -51,6 +55,32 @@
         "record": { "type": ["string", "null"] }
       },
       "additionalProperties": false
+    },
+    "temporalBreakdown": {
+      "type": "object",
+      "description": "Additive 6-bucket temporal waterfall and milestone latencies. Missing or incompatible intervals remain null and are never zero-filled or averaged.",
+      "properties": {
+        "wall_clock_ms": { "type": ["number", "null"], "minimum": 0, "description": "Span from first to last event timestamp in milliseconds." },
+        "agent_active_ms": { "type": ["number", "null"], "minimum": 0, "description": "Wall time excluding human wait gaps and awaiting_input pauses." },
+        "human_wait_ms": { "type": ["number", "null"], "minimum": 0, "description": "Total human think, approval, and idle gap between turns." },
+        "llm_response_ms": { "type": ["number", "null"], "minimum": 0, "description": "Merged non-overlapping LLM response interval duration when recorded." },
+        "tool_merged_ms": { "type": ["number", "null"], "minimum": 0, "description": "Merged union of paired tool_call to tool_result intervals." },
+        "tool_serial_sum_ms": { "type": ["number", "null"], "minimum": 0, "description": "Sum of individual paired tool call durations (may exceed wall time when parallel)." },
+        "parallel_tool_speedup": { "type": ["number", "null"], "minimum": 0, "description": "tool_serial_sum_ms / tool_merged_ms when tool_merged_ms > 0." },
+        "retry_and_compaction_ms": { "type": ["number", "null"], "minimum": 0, "description": "Explicit retry delta plus recorded compaction duration." },
+        "unattributed_remainder_ms": { "type": ["number", "null"], "description": "Remaining active time only when response and tool intervals are non-overlapping and clock-compatible; null otherwise." },
+        "weighted_tps": { "type": ["number", "null"], "minimum": 0, "description": "sum(output_tokens) * 1000 / sum(duration_ms) strictly over one compatible non-overlapping (kind, output_semantics) set." },
+        "weighted_tps_kind": { "type": ["string", "null"] },
+        "weighted_tps_semantics": { "type": ["string", "null"], "enum": ["inclusive_output", "visible_output", "provider_output", "unknown", null] },
+        "weighted_tps_duration_ms": { "type": ["number", "null"], "minimum": 0 },
+        "weighted_tps_output_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "weighted_tps_record_count": { "type": ["integer", "null"], "minimum": 0 },
+        "decomposition_status": { "type": ["string", "null"], "description": "Whether the active-time decomposition is complete, partial, or overlapping." },
+        "time_to_first_tool_ms": { "type": ["number", "null"], "minimum": 0 },
+        "time_to_first_edit_ms": { "type": ["number", "null"], "minimum": 0 },
+        "time_to_first_verify_ms": { "type": ["number", "null"], "minimum": 0 },
+        "time_to_terminal_ms": { "type": ["number", "null"], "minimum": 0 }
+      }
     },
     "performanceRecord": {
       "type": "object",
@@ -124,13 +154,24 @@
         "rate_count": { "type": "integer", "minimum": 0 },
         "observed_operations": { "type": "integer", "minimum": 0 },
         "kinds": {
-          "type": "array",
-          "items": { "type": "string" },
-          "description": "Bounded named interval kinds present, in first-seen order"
+          "oneOf": [
+            {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            {
+              "type": "object",
+              "additionalProperties": { "type": "integer", "minimum": 0 }
+            }
+          ],
+          "description": "Bounded named interval kinds present (legacy ordered array or kind-to-count map)."
         },
         "latest": {
           "type": ["object", "null"],
           "description": "Last source-order record serialized, or null; never an average"
+        },
+        "temporal_breakdown": {
+          "$ref": "#/$defs/temporalBreakdown"
         }
       }
     },
@@ -149,7 +190,7 @@
     },
     "performanceDetail": {
       "type": "object",
-      "required": ["kind", "items", "returned", "total", "has_more"],
+      "required": ["kind", "items", "returned", "total"],
       "properties": {
         "kind": { "type": "string", "enum": ["records"] },
         "items": {
@@ -160,6 +201,7 @@
         "total": { "type": "integer", "minimum": 0 },
         "has_more": { "type": "boolean" },
         "cursor": { "type": ["string", "null"] },
+        "next_cursor": { "type": ["string", "null"] },
         "read_coverage": { "type": "object" },
         "scope": { "type": "object" }
       }

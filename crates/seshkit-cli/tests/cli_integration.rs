@@ -63,24 +63,22 @@ fn version_and_describe_contracts() {
     assert_eq!(dcmd.status.code(), Some(0));
     let djson: Value = serde_json::from_slice(&dcmd.stdout).unwrap();
     assert_eq!(djson["ok"], true);
-    assert_eq!(djson["data"]["commands"].as_array().unwrap().len(), 15);
+    assert_eq!(djson["data"]["commands"].as_array().unwrap().len(), 18);
     let runtimes = djson["data"]["runtimes"].as_array().unwrap();
     assert_eq!(runtimes.len(), 7);
     for runtime in runtimes {
         let flags = &runtime["capabilities"];
         assert_eq!(flags["history_follow"], true);
-        for flag in [
-            "typed_activity",
-            "incremental_reading",
-            "message_origin",
-            "structured_questions",
-        ] {
+        for flag in ["typed_activity", "incremental_reading"] {
             assert_eq!(flags[flag], false, "{} {flag}", runtime["id"]);
         }
     }
     let by_id = |id: &str| &runtimes.iter().find(|r| r["id"] == id).unwrap()["capabilities"];
     assert_eq!(by_id("codex")["native_turn_boundaries"], true);
-    assert_eq!(by_id("pi")["performance_data"], false);
+    assert_eq!(by_id("pi")["performance_data"], true);
+    assert_eq!(by_id("codex")["performance_data"], true);
+    assert_eq!(by_id("antigravity")["performance_data"], true);
+    assert_eq!(by_id("cursor")["performance_data"], false);
     assert_eq!(by_id("antigravity")["usage_data"], true);
     assert_eq!(by_id("pi")["message_evidence"], true);
     assert_eq!(by_id("opencode")["message_evidence"], true);
@@ -94,8 +92,45 @@ fn version_and_describe_contracts() {
             true,
             "{rt} activity_snapshot"
         );
+        assert_eq!(by_id(rt)["message_origin"], true, "{rt} message_origin");
+        assert_eq!(by_id(rt)["subagent_linkage"], true, "{rt} subagent_linkage");
+    }
+    for rt in ["claude", "codex", "opencode", "pi", "antigravity"] {
+        assert_eq!(
+            by_id(rt)["compaction_markers"],
+            true,
+            "{rt} compaction_markers"
+        );
+        assert_eq!(
+            by_id(rt)["message_model_attribution"],
+            true,
+            "{rt} message_model_attribution"
+        );
+    }
+    for rt in ["claude", "codex", "opencode", "antigravity"] {
+        assert_eq!(
+            by_id(rt)["permission_records"],
+            true,
+            "{rt} permission_records"
+        );
+        assert_eq!(
+            by_id(rt)["structured_questions"],
+            true,
+            "{rt} structured_questions"
+        );
     }
     assert_eq!(by_id("kimi")["activity_snapshot"], false);
+    assert_eq!(by_id("kimi")["compaction_markers"], false);
+    assert_eq!(by_id("cursor")["compaction_markers"], false);
+
+    for cmd in ["tools", "mcp", "eval"] {
+        let dc = run_cli(&["describe", cmd]);
+        assert_eq!(dc.status.code(), Some(0), "describe {cmd}");
+        let cj: Value = serde_json::from_slice(&dc.stdout).unwrap();
+        assert_eq!(cj["ok"], true);
+        assert_eq!(cj["data"]["name"], cmd);
+        assert!(!cj["data"]["args"].as_array().unwrap().is_empty());
+    }
 
     let dunknown = run_cli(&["describe", "does-not-exist"]);
     assert_eq!(dunknown.status.code(), Some(3));
@@ -1176,6 +1211,484 @@ fn full_14_command_isolated_lifecycle() {
     let up_json: Value = serde_json::from_slice(&up.stdout).unwrap();
     assert_eq!(up_json["data"]["install_kind"], "native_binary");
     assert_eq!(up_json["data"]["dry_run"], true);
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn wave2_tools_mcp_eval_redact_atif_and_ignore_flags() {
+    let home = make_temp_home("wave2-eval");
+    let home_s = home.to_string_lossy().to_string();
+    let ws = home.join("workspace-main");
+    let ws_ignored = home.join("workspace-ignored");
+    let out_dir = home.join("exports");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&ws_ignored).unwrap();
+    fs::create_dir_all(&out_dir).unwrap();
+    fs::write(ws_ignored.join(".seshkit-ignore"), "").unwrap();
+
+    let shared_file = ws.join("app.rs");
+    fs::write(&shared_file, "fn main() {}\n").unwrap();
+    let shared_file_s = shared_file.to_string_lossy().to_string();
+    let ws_s = ws.to_string_lossy().to_string();
+    let ws_ignored_s = ws_ignored.to_string_lossy().to_string();
+
+    let now_ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let fmt_ts = |secs: u64| {
+        let days = (secs / 86_400) as i64;
+        let sod = secs % 86_400;
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = y + i64::from(m <= 2);
+        format!(
+            "{year:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+            sod / 3600,
+            (sod % 3600) / 60,
+            sod % 60
+        )
+    };
+
+    let t0 = fmt_ts(now_ts.saturating_sub(120));
+    let t1 = fmt_ts(now_ts.saturating_sub(110));
+    let t2 = fmt_ts(now_ts.saturating_sub(105));
+    let t3 = fmt_ts(now_ts.saturating_sub(100));
+    let t4 = fmt_ts(now_ts.saturating_sub(95));
+    let t5 = fmt_ts(now_ts.saturating_sub(90));
+    let t6 = fmt_ts(now_ts.saturating_sub(80));
+    let t7 = fmt_ts(now_ts.saturating_sub(75));
+
+    let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz1234567890";
+    let email = "dev@example.com";
+
+    // Claude session 1 (main + sidechain subagent + MCP + Edit + Bash + Skill + compaction + secret/email)
+    let claude_dir = home.join(".claude").join("projects").join("proj-main");
+    let claude1 = claude_dir.join("sess-main.jsonl");
+    write_jsonl(
+        &claude1,
+        &[
+            json!({"type":"permission-mode","permissionMode":"default","version":"2.1.5","gitBranch":"main"}),
+            json!({"type":"user","uuid":"u1","timestamp":t0,"cwd":ws_s,"sessionId":"sess-main","message":{"role":"user","content":format!("Contact {email} with key {secret} and run /deploy")}}),
+            json!({"type":"assistant","uuid":"a1","timestamp":t1,"cwd":ws_s,"sessionId":"sess-main","message":{"id":"am1","model":"claude-sonnet-4-5","stop_reason":"tool_use","usage":{"input_tokens":1000,"output_tokens":100,"cache_read_input_tokens":400},"content":[
+                {"type":"tool_use","id":"call_edit","name":"Edit","input":{"file_path":shared_file_s,"old_string":"a","new_string":"b"}},
+                {"type":"tool_use","id":"call_mcp","name":"mcp__github__list_issues","input":{"repo":"x0c/seshkit"}},
+                {"type":"tool_use","id":"call_bash","name":"Bash","input":{"command":"cargo test"}}
+            ]}}),
+            json!({"type":"user","uuid":"u2","timestamp":t2,"cwd":ws_s,"sessionId":"sess-main","message":{"role":"user","content":[
+                {"type":"tool_result","tool_use_id":"call_edit","content":"Edited"},
+                {"type":"tool_result","tool_use_id":"call_mcp","content":"[{\"number\":1}]"},
+                {"type":"tool_result","tool_use_id":"call_bash","content":"test result: ok. 1 passed"}
+            ]}}),
+            json!({"type":"system","subtype":"compact_boundary","timestamp":t3,"sessionId":"sess-main"}),
+            json!({"type":"assistant","uuid":"a2","timestamp":t4,"cwd":ws_s,"sessionId":"sess-main","message":{"id":"am2","model":"claude-sonnet-4-5","stop_reason":"end_turn","usage":{"input_tokens":600,"output_tokens":50,"cache_read_input_tokens":200},"content":[{"type":"text","text":"All done."}]}}),
+        ],
+    );
+    let sub1 = claude_dir
+        .join("sess-main")
+        .join("subagents")
+        .join("agent-child1.jsonl");
+    write_jsonl(
+        &sub1,
+        &[
+            json!({"type":"user","uuid":"su1","agentId":"child1","timestamp":t1,"cwd":ws_s,"message":{"role":"user","content":"Check helper"}}),
+            json!({"type":"assistant","uuid":"sa1","agentId":"child1","timestamp":t2,"cwd":ws_s,"message":{"id":"sam1","model":"claude-sonnet-4-5","stop_reason":"tool_use","usage":{"input_tokens":300,"output_tokens":40},"content":[{"type":"tool_use","id":"sub_read","name":"Read","input":{"file_path":shared_file_s}}]}}),
+            json!({"type":"user","uuid":"su2","agentId":"child1","timestamp":t3,"cwd":ws_s,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"sub_read","content":"fn main() {}"}]}}),
+            json!({"type":"assistant","uuid":"sa2","agentId":"child1","timestamp":t4,"cwd":ws_s,"message":{"id":"sam2","model":"claude-sonnet-4-5","stop_reason":"end_turn","usage":{"input_tokens":250,"output_tokens":20},"content":[{"type":"text","text":"Checked."}]}}),
+        ],
+    );
+
+    // Claude session 2 (edits the SAME file within collision window!)
+    let claude2 = claude_dir.join("sess-peer.jsonl");
+    write_jsonl(
+        &claude2,
+        &[
+            json!({"type":"user","uuid":"p1","timestamp":t5,"cwd":ws_s,"sessionId":"sess-peer","message":{"role":"user","content":"Update app.rs"}}),
+            json!({"type":"assistant","uuid":"pa1","timestamp":t6,"cwd":ws_s,"sessionId":"sess-peer","message":{"id":"pm1","model":"claude-sonnet-4-5","stop_reason":"tool_use","usage":{"input_tokens":500,"output_tokens":60},"content":[{"type":"tool_use","id":"peer_edit","name":"Edit","input":{"file_path":shared_file_s,"old_string":"b","new_string":"c"}}]}}),
+            json!({"type":"user","uuid":"p2","timestamp":t7,"cwd":ws_s,"sessionId":"sess-peer","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"peer_edit","content":"Edited"}]}}),
+        ],
+    );
+
+    // Ignored workspace session
+    let claude_ign_dir = home.join(".claude").join("projects").join("proj-ignored");
+    let claude_ign = claude_ign_dir.join("sess-ignored.jsonl");
+    write_jsonl(
+        &claude_ign,
+        &[
+            json!({"type":"user","uuid":"i1","timestamp":t0,"cwd":ws_ignored_s,"sessionId":"sess-ignored","message":{"role":"user","content":"Run /lint"}}),
+            json!({"type":"assistant","uuid":"ia1","timestamp":t1,"cwd":ws_ignored_s,"sessionId":"sess-ignored","message":{"id":"im1","model":"claude-sonnet-4-5","stop_reason":"end_turn","content":[{"type":"text","text":"Done"}]}}),
+        ],
+    );
+
+    // Kimi v1.5 session for performance --after-seq windowing
+    let kimi_dir = home.join(".kimi-code/sessions/wd_proj/kimi-win");
+    fs::create_dir_all(&kimi_dir).unwrap();
+    fs::write(
+        kimi_dir.join("state.json"),
+        serde_json::to_string(&json!({"id":"kimi-win","cwd":ws_s,"lastTurnReason":"completed"}))
+            .unwrap(),
+    )
+    .unwrap();
+    write_jsonl(
+        &kimi_dir.join("agents/main/wire.jsonl"),
+        &[
+            json!({"type":"turn.prompt","input":"measure perf","time":(now_ts.saturating_sub(100) * 1000) as i64}),
+            json!({"type":"context.append_message","message":{"role":"assistant","content":"measured 1"},"time":(now_ts.saturating_sub(90) * 1000) as i64}),
+            json!({"type":"turn.ended","turnId":"t1","reason":"completed","durationMs":1000,"time":(now_ts.saturating_sub(90) * 1000) as i64}),
+            json!({"type":"turn.prompt","input":"measure perf 2","time":(now_ts.saturating_sub(50) * 1000) as i64}),
+            json!({"type":"context.append_message","message":{"role":"assistant","content":"measured 2"},"time":(now_ts.saturating_sub(40) * 1000) as i64}),
+            json!({"type":"turn.ended","turnId":"t2","reason":"completed","durationMs":2000,"time":(now_ts.saturating_sub(40) * 1000) as i64}),
+        ],
+    );
+
+    // 1. list default excludes .seshkit-ignore; --include-ignored includes it; --root filters
+    let list_def = run_cli(&["list", "--home", &home_s, "--compact"]);
+    assert_eq!(list_def.status.code(), Some(0));
+    let ld: Value = serde_json::from_slice(&list_def.stdout).unwrap();
+    let ld_ids: BTreeSet<&str> = ld["data"]["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    assert!(ld_ids.contains("sess-main"));
+    assert!(ld_ids.contains("sess-peer"));
+    assert!(!ld_ids.contains("sess-ignored"));
+
+    let list_ign = run_cli(&[
+        "list",
+        "--include-ignored",
+        "--root",
+        &ws_ignored_s,
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(list_ign.status.code(), Some(0));
+    let li: Value = serde_json::from_slice(&list_ign.stdout).unwrap();
+    assert_eq!(li["data"]["count"], 1);
+    assert_eq!(li["data"]["sessions"][0]["id"], "sess-ignored");
+
+    // 2. skills --include-ignored & --root
+    let sk_def = run_cli(&["skills", "--home", &home_s, "--compact"]);
+    assert_eq!(sk_def.status.code(), Some(0));
+    let sk_d: Value = serde_json::from_slice(&sk_def.stdout).unwrap();
+    assert_eq!(sk_d["data"]["sessions_scanned"], 3);
+    let sk_ign = run_cli(&[
+        "skills",
+        "--include-ignored",
+        "--root",
+        &ws_ignored_s,
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(sk_ign.status.code(), Some(0));
+    let sk_i: Value = serde_json::from_slice(&sk_ign.stdout).unwrap();
+    assert_eq!(sk_i["data"]["sessions_scanned"], 1);
+
+    // 3. tools single session with --include-subagents, --detail calls, --redact, --out
+    let tools_out = out_dir.join("tools.json");
+    let t_res = run_cli(&[
+        "tools",
+        "claude:sess-main",
+        "--detail",
+        "calls",
+        "--include-subagents",
+        "--redact",
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(t_res.status.code(), Some(0));
+    let tj: Value = serde_json::from_slice(&t_res.stdout).unwrap();
+    assert_eq!(tj["data"]["schema"], "seshkit.tools/v1");
+    assert_eq!(tj["data"]["state"], "available");
+    assert!(tj["data"]["summary"].is_object());
+    assert!(tj["data"]["summary"]["total_calls"].as_u64().unwrap() >= 4); // 3 main + 1 subagent
+    assert!(tj["data"]["calls"][0]["evidence"].is_object());
+    if let Some(ece) = tj["data"]["calls"][0].get("exit_code_evidence") {
+        assert!(ece.is_object(), "exit_code_evidence must be object: {ece}");
+    }
+    assert!(
+        tj["data"]["relation_tree"]["nodes"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 2
+    );
+    let t_out_res = run_cli(&[
+        "tools",
+        "claude:sess-main",
+        "--out",
+        &tools_out.to_string_lossy(),
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(t_out_res.status.code(), Some(0));
+    assert!(tools_out.is_file());
+
+    // 4. mcp single session
+    let m_res = run_cli(&[
+        "mcp",
+        "claude:sess-main",
+        "--detail",
+        "invocations",
+        "--redact",
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(m_res.status.code(), Some(0));
+    let mj: Value = serde_json::from_slice(&m_res.stdout).unwrap();
+    assert_eq!(mj["data"]["schema"], "seshkit.mcp/v1");
+    assert_eq!(mj["data"]["state"], "available");
+    assert_eq!(mj["data"]["summary"][0]["server"], "github");
+    assert_eq!(mj["data"]["invocations"][0]["tool"], "list_issues");
+
+    // 5. show & share --redact --metadata-only
+    let show_red = run_cli(&[
+        "show",
+        "claude:sess-main",
+        "--redact",
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(show_red.status.code(), Some(0));
+    let show_red_s = String::from_utf8_lossy(&show_red.stdout);
+    assert!(!show_red_s.contains(secret));
+    assert!(!show_red_s.contains(email));
+
+    let show_meta = run_cli(&[
+        "show",
+        "claude:sess-main",
+        "--metadata-only",
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(show_meta.status.code(), Some(0));
+    let show_meta_j: Value = serde_json::from_slice(&show_meta.stdout).unwrap();
+    assert!(show_meta_j["data"]["messages"][0].get("text").is_none());
+
+    let share_red_out = out_dir.join("share-red.json");
+    let sr = run_cli(&[
+        "share",
+        "claude:sess-main",
+        "--redact",
+        "--metadata-only",
+        "--out",
+        &share_red_out.to_string_lossy(),
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(sr.status.code(), Some(0));
+    let share_file_s = fs::read_to_string(&share_red_out).unwrap();
+    assert!(!share_file_s.contains(secret));
+    assert!(!share_file_s.contains(email));
+
+    // 6. share & export --format atif-v2 (stdout & --out)
+    let sa = run_cli(&[
+        "share",
+        "claude:sess-main",
+        "--format",
+        "atif-v2",
+        "--redact",
+        "--home",
+        &home_s,
+    ]);
+    assert_eq!(sa.status.code(), Some(0));
+    let sa_text = String::from_utf8_lossy(&sa.stdout);
+    assert!(!sa_text.contains(secret));
+    let sa_lines: Vec<Value> = sa_text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(sa_lines[0]["type"], "meta");
+    assert_eq!(sa_lines[0]["meta"]["schema_version"], "ATIF-v2.0");
+    assert!(sa_lines.iter().any(|r| r["type"] == "session"));
+    assert!(sa_lines.iter().any(|r| r["type"] == "trajectory"));
+    let steps: Vec<u64> = sa_lines
+        .iter()
+        .filter(|r| r["type"] == "step")
+        .map(|r| r["step"]["step_id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(steps, (1..=steps.len() as u64).collect::<Vec<_>>());
+
+    let ea_out = out_dir.join("all.atif.jsonl");
+    let ea = run_cli(&[
+        "export",
+        "--runtime",
+        "claude",
+        "--format",
+        "atif-v2",
+        "--redact",
+        "--out",
+        &ea_out.to_string_lossy(),
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(ea.status.code(), Some(0));
+    let eaj: Value = serde_json::from_slice(&ea.stdout).unwrap();
+    assert_eq!(eaj["data"]["format"], "atif-v2");
+    assert_eq!(eaj["data"]["schema_version"], "ATIF-v2.0");
+    assert!(ea_out.is_file());
+    assert!(!fs::read_to_string(&ea_out).unwrap().contains(secret));
+
+    // 7. performance --after-seq
+    let pf_w = run_cli(&[
+        "performance",
+        "kimi:kimi-win",
+        "--detail",
+        "records",
+        "--after-seq",
+        "1",
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(pf_w.status.code(), Some(0));
+    let pfj: Value = serde_json::from_slice(&pf_w.stdout).unwrap();
+    assert_eq!(pfj["data"]["schema"], "seshkit.performance/v1");
+    assert!(pfj["data"]["summary"].get("temporal_breakdown").is_some());
+
+    // 8. usage --include-subagents (keeps existing summary, adds tree_rollup)
+    let us = run_cli(&[
+        "usage",
+        "claude:sess-main",
+        "--include-subagents",
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(us.status.code(), Some(0));
+    let usj: Value = serde_json::from_slice(&us.stdout).unwrap();
+    assert_eq!(usj["data"]["schema"], "seshkit.usage/v1");
+    assert!(
+        usj["data"]["tree_rollup"]["session_count"]
+            .as_u64()
+            .unwrap()
+            >= 2
+    );
+    assert!(
+        usj["data"]["relation_tree"]["nodes"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 2
+    );
+
+    // 9. eval single-session & batch (collisions)
+    let ev1 = run_cli(&[
+        "eval",
+        "claude:sess-main",
+        "--include-subagents",
+        "--redact",
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(ev1.status.code(), Some(0));
+    let ev1j: Value = serde_json::from_slice(&ev1.stdout).unwrap();
+    assert_eq!(ev1j["data"]["schema"], "seshkit.eval-summary/v1");
+    assert_eq!(ev1j["data"]["scope"], "session");
+    assert_eq!(
+        ev1j["data"]["config_fingerprint"]["runtime_version"],
+        "2.1.5"
+    );
+    assert!(ev1j["data"].get("context_space").is_some());
+    assert!(ev1j["data"].get("trajectory_health").is_some());
+    assert!(ev1j["data"].get("tail_integrity").is_some());
+    assert!(ev1j["data"].get("intervention_summary").is_some());
+    assert!(ev1j["data"].get("relation_tree").is_some());
+    assert!(ev1j["data"].get("tree_rollup").is_some());
+
+    let ev_batch = run_cli(&[
+        "eval",
+        "--runtime",
+        "claude",
+        "--collision-window",
+        "1800",
+        "--redact",
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(ev_batch.status.code(), Some(0));
+    let evbj: Value = serde_json::from_slice(&ev_batch.stdout).unwrap();
+    assert_eq!(evbj["data"]["schema"], "seshkit.eval-summary/v1");
+    assert_eq!(evbj["data"]["scope"], "batch");
+    assert_eq!(evbj["data"]["totals"]["session_count"], 2);
+    assert!(
+        evbj["data"]["collisions"]["collision_count"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+
+    // 10. read-history --view relations --tree and --view activity --include-config
+    let rh_rel = run_cli(&[
+        "read-history",
+        "--runtime",
+        "claude",
+        "--id",
+        "sess-main",
+        "--path",
+        &claude1.to_string_lossy(),
+        "--view",
+        "relations",
+        "--tree",
+        "--compact",
+    ]);
+    assert_eq!(rh_rel.status.code(), Some(0));
+    let rhrj: Value = serde_json::from_slice(&rh_rel.stdout).unwrap();
+    assert!(rhrj["data"]["tree"]["nodes"].as_array().unwrap().len() >= 2);
+
+    let rh_act = run_cli(&[
+        "read-history",
+        "--runtime",
+        "claude",
+        "--id",
+        "sess-main",
+        "--path",
+        &claude1.to_string_lossy(),
+        "--view",
+        "activity",
+        "--include-config",
+        "--compact",
+    ]);
+    assert_eq!(rh_act.status.code(), Some(0));
+    let rhaj: Value = serde_json::from_slice(&rh_act.stdout).unwrap();
+    assert_eq!(rhaj["data"]["config"]["runtime_version"], "2.1.5");
+
+    // 11. stats --include-ignored & --root
+    let st_ign = run_cli(&[
+        "stats",
+        "--since",
+        "1d",
+        "--include-ignored",
+        "--root",
+        &ws_ignored_s,
+        "--home",
+        &home_s,
+        "--compact",
+    ]);
+    assert_eq!(st_ign.status.code(), Some(0));
+    let stj: Value = serde_json::from_slice(&st_ign.stdout).unwrap();
+    assert_eq!(stj["data"]["totals"]["session_count"], 1);
+    assert_eq!(stj["data"]["sessions"][0]["id"], "sess-ignored");
 
     let _ = fs::remove_dir_all(&home);
 }
