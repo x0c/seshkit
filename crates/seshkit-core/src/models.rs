@@ -381,13 +381,10 @@ fn is_upload_path_token(token: &str) -> bool {
 fn humanize_first_user_title(raw: &str) -> String {
     let mut rest = raw.trim();
     let mut last_label: Option<String> = None;
-    loop {
-        let Some((token, after)) = rest
-            .split_once(char::is_whitespace)
-            .or_else(|| (!rest.is_empty()).then_some((rest, "")))
-        else {
-            break;
-        };
+    while let Some((token, after)) = rest
+        .split_once(char::is_whitespace)
+        .or_else(|| (!rest.is_empty()).then_some((rest, "")))
+    {
         if is_image_path_token(token) {
             if let Some(base) = token.rsplit('/').next().filter(|s| !s.is_empty()) {
                 last_label = Some(format!("[image] {base}"));

@@ -122,11 +122,7 @@ fn strip_metadata_only_map(map: &mut Map<String, Value>) {
     for key in keys_to_check {
         let should_strip = if PROSE_KEYS.contains(&key.as_str()) {
             true
-        } else if key == "content" {
-            matches!(map.get(&key), Some(Value::String(_)))
-        } else if key == "message" {
-            matches!(map.get(&key), Some(Value::String(_)))
-        } else if key == "error" {
+        } else if matches!(key.as_str(), "content" | "message" | "error") {
             matches!(map.get(&key), Some(Value::String(_)))
         } else if key == "observation" {
             matches!(map.get(&key), Some(Value::String(_) | Value::Object(_)))

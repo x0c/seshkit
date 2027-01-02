@@ -686,10 +686,7 @@ pub fn compute_temporal_breakdown(
 // Pi (`durationMs` monotonic, `usage.output` inclusive of reasoning)
 // ---------------------------------------------------------------------------
 
-fn select_pi_entries<'a>(
-    entries: &'a [Value],
-    active_branch_only: bool,
-) -> Vec<(usize, &'a Value)> {
+fn select_pi_entries(entries: &[Value], active_branch_only: bool) -> Vec<(usize, &Value)> {
     if !active_branch_only {
         return entries.iter().enumerate().collect();
     }

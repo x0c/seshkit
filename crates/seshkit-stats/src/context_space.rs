@@ -454,6 +454,7 @@ mod tests {
     use crate::usage::Normalized;
     use serde_json::json;
 
+    #[allow(clippy::too_many_arguments)]
     fn make_record(
         index: usize,
         ts: Option<f64>,

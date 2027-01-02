@@ -60,10 +60,8 @@ fn ag_media_from_entry(entry: &Value) -> MediaInfo {
                 .unwrap_or("media");
             media.add_type(mime);
         }
-        Some(Value::String(s)) if !s.trim().is_empty() => {
-            if !media.add_image_mime_for_path(s) {
-                media.add_type("media");
-            }
+        Some(Value::String(s)) if !s.trim().is_empty() && !media.add_image_mime_for_path(s) => {
+            media.add_type("media");
         }
         _ => {}
     }

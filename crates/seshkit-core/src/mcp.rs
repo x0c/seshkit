@@ -316,6 +316,7 @@ pub struct McpServerSummary {
     pub tools: Vec<McpToolSummary>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_inv(
     out: &mut Vec<McpInvocation>,
     raw_server: String,
@@ -405,10 +406,10 @@ pub fn extract_claude_mcp_from_bytes(bytes: &[u8]) -> Vec<McpInvocation> {
                         runtime: None,
                     };
                     if let Some(id) = cid {
-                        if !by_id.contains_key(&id) {
-                            order.push(id.clone());
-                            by_id.insert(id, inv);
-                        }
+                        by_id.entry(id).or_insert_with(|| {
+                            order.push(inv.call_id.clone().unwrap_or_default());
+                            inv
+                        });
                     } else {
                         anon.push(inv);
                     }

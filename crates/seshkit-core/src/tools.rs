@@ -1577,7 +1577,7 @@ mod tests {
         assert_eq!(calls[0].shell_error_kind, "unknown_command");
         assert_eq!(calls[2].file_path.as_deref(), Some("src/lib.rs"));
         assert!(!calls[2].outside_workspace);
-        assert_eq!(calls[4].outside_workspace, true);
+        assert!(calls[4].outside_workspace);
 
         let report = summarize_tools(&calls, 1, false);
         // Only the two identical Bash calls count as a retry; distinct edits do NOT.

@@ -866,6 +866,7 @@ fn parse_optional_time_bounds(
     Ok((since_val, until_val))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scan_sessions_filtered(
     home: &Path,
     runtime: Option<&str>,
@@ -2056,7 +2057,7 @@ fn cmd_skills(args: &SkillsArgs) -> Result<(serde_json::Value, bool), ApiError> 
         since,
         until,
     )?;
-    let per_session_skills = parallel_map(&sessions, 4, |s| load_session_skills(s));
+    let per_session_skills = parallel_map(&sessions, 4, load_session_skills);
     let mut paired = Vec::new();
     let mut invocations_json = Vec::new();
     let mut avail_set = BTreeSet::new();

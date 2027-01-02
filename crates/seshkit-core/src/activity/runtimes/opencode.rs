@@ -94,19 +94,16 @@ fn oc_permission_resolution(val: &Value) -> &'static str {
 fn oc_media_from_parts(parts: &[Value]) -> MediaInfo {
     let mut media = MediaInfo::default();
     for part in parts {
-        match part["type"].as_str() {
-            Some("file" | "image") => {
-                let mime = label(&part["mime"])
-                    .or_else(|| label(&part["mediaType"]))
-                    .or_else(|| {
-                        part["type"]
-                            .as_str()
-                            .filter(|t| *t == "image" || *t == "file")
-                    })
-                    .unwrap_or("file");
-                media.add_type(mime);
-            }
-            _ => {}
+        if let Some("file" | "image") = part["type"].as_str() {
+            let mime = label(&part["mime"])
+                .or_else(|| label(&part["mediaType"]))
+                .or_else(|| {
+                    part["type"]
+                        .as_str()
+                        .filter(|t| *t == "image" || *t == "file")
+                })
+                .unwrap_or("file");
+            media.add_type(mime);
         }
     }
     media

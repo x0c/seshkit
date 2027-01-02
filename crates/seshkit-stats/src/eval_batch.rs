@@ -1036,7 +1036,7 @@ pub fn compute_trajectory_health(events: &[EvalEvent]) -> TrajectoryHealth {
     let total_calls = explore + implement + verify + other;
     let ratio = |n: usize| (total_calls > 0).then(|| n as f64 / total_calls as f64);
     let verification_omission = match last_edit_idx {
-        Some(edit_i) => !last_shell_or_verify_idx.is_some_and(|v_i| v_i > edit_i),
+        Some(edit_i) => last_shell_or_verify_idx.is_none_or(|v_i| v_i <= edit_i),
         None => false,
     };
 

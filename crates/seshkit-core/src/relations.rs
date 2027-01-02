@@ -591,11 +591,7 @@ fn antigravity_relations(id: &str, path: &Path) -> Result<Vec<Relation>, ApiErro
                     .or_else(|| entry["subagent_id"].as_str())
                     .or_else(|| entry["child_id"].as_str())
                     .map(str::to_owned)
-                    .or_else(|| {
-                        entry["content"]
-                            .as_str()
-                            .and_then(|s| extract_uuid_from_text(s))
-                    });
+                    .or_else(|| entry["content"].as_str().and_then(extract_uuid_from_text));
                 if target.is_some() {
                     relations.push(relation(
                         Kind::Subagent,
