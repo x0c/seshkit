@@ -318,10 +318,9 @@ fn image_mime_from_path(raw: &str) -> Option<&'static str> {
         (s, "image/jpeg")
     } else if let Some(s) = lower.strip_suffix(".webp") {
         (s, "image/webp")
-    } else if let Some(s) = lower.strip_suffix(".gif") {
-        (s, "image/gif")
     } else {
-        return None;
+        let s = lower.strip_suffix(".gif")?;
+        (s, "image/gif")
     };
     if stem.is_empty() {
         return None;
